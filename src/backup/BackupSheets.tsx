@@ -113,6 +113,7 @@ const fileDate = (d: Date) =>
 export function useRestore() {
   const toast = useToast()
   const input = useRef<HTMLInputElement>(null)
+  const replacing = useRef(false)
   const [step, setStep] = useState<RestoreStep | null>(null)
   const [open, setOpen] = useState(false)
   const [saveOpen, setSaveOpen] = useState(false)
@@ -132,12 +133,15 @@ export function useRestore() {
     }
   }
 
-  const replace = async (parsed: ParsedBackup) => {
+  const replace = async (parsed: ParsedBackup, partial: boolean) => {
+    if (replacing.current) return
+    replacing.current = true
     setStep({ kind: 'busy', parsed })
     try {
-      await replaceAll(db, parsed.file)
+      await replaceAll(db, parsed.file, partial ? { allowMissingMedia: true } : undefined)
     } catch {
       feedback('wrong')
+      replacing.current = false
       setStep({ kind: 'error', message: 'Не получилось восстановить. Данные на телефоне не изменились.' })
       return
     }
@@ -148,11 +152,21 @@ export function useRestore() {
       .then(() => changeTheme(getPrefs().theme))
       .catch(() => {})
     feedback('finish')
-    toast({ message: 'Готово! Всё восстановлено из копии' })
+    replacing.current = false
+    toast({ message: partial ? 'Данные восстановлены без недостающих файлов' : 'Готово! Всё восстановлено из копии' })
     setOpen(false)
   }
 
   const pick = () => input.current?.click()
+
+  const missing = step && 'parsed' in step ? step.parsed.missing : null
+  const warning = missing && (missing.images || missing.audios) ? (
+    <span className="mt-3 block rounded-card bg-danger-tint px-4 py-3 text-small font-extrabold text-danger-ink">
+      В копии не хватает файлов.<br />
+      Фото — {missing.images}, аудиозаписей — {missing.audios}.<br />
+      Слова и прогресс восстановятся без них.
+    </span>
+  ) : null
 
   let title = ''
   let text: ReactNode = null
@@ -167,10 +181,11 @@ export function useRestore() {
     )
   } else if (step?.kind === 'preview') {
     const { parsed } = step
-    title = 'Восстановить из копии?'
+    title = warning ? 'Неполная копия' : 'Восстановить из копии?'
     text = (
       <span className="whitespace-pre-line">
         {`Копия от ${fileDate(parsed.file.exportedAt)}\n${summaryText(parsed.summary)}\n\nВсё, что сейчас на телефоне, заменится данными из файла. Сначала можно сохранить копию текущих.`}
+        {warning}
       </span>
     )
     buttons = (
@@ -188,17 +203,18 @@ export function useRestore() {
           Сохранить текущее
         </Button>
         <Button block variant="danger" onClick={() => setStep({ kind: 'confirm', parsed })}>
-          Заменить всё
+          {warning ? 'Восстановить остальное' : 'Заменить всё'}
         </Button>
+        <Button block variant="secondary" onClick={() => setOpen(false)}>Отмена</Button>
       </>
     )
   } else if (step) {
     const { parsed } = step
     title = 'Точно заменить всё?'
-    text = 'Слова и прогресс, которые сейчас на телефоне, сотрутся. Отменить это нельзя.'
+    text = <>Слова и прогресс, которые сейчас на телефоне, сотрутся. Отменить это нельзя.{warning}</>
     buttons = (
       <>
-        <Button block variant="danger" disabled={step.kind === 'busy'} onClick={() => void replace(parsed)}>
+        <Button block variant="danger" disabled={step.kind === 'busy'} onClick={() => void replace(parsed, !!warning)}>
           {step.kind === 'busy' ? 'Восстанавливаю…' : 'Да, заменить'}
         </Button>
         <Button block variant="secondary" disabled={step.kind === 'busy'} onClick={() => setOpen(false)}>

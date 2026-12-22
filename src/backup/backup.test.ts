@@ -177,10 +177,78 @@ describe('бэкап: проверка файла', () => {
     await seed(d)
     const before = await snapshot(d)
     const { file } = parseBackup((await exportBackup(d)).text)
-    // Два слова с одним id: вторая запись упадёт внутри транзакции.
-    file.tables.cards.push({ ...file.tables.cards[0] })
-    await expect(replaceAll(d, file)).rejects.toThrow()
+    // Сбой после очистки и вставки слов, в самом конце транзакции.
+    d.settings.hook('creating', () => { throw new Error('Сбой записи настроек') })
+    await expect(replaceAll(d, file)).rejects.toThrow('Сбой записи настроек')
     expect(await snapshot(d)).toEqual(before)
+  })
+
+  it('недостающие фото и запись: считаем файлы, без согласия не заменяем, после него нет битых ссылок', async () => {
+    const d = freshDb()
+    await seed(d)
+    const before = await snapshot(d)
+    const raw = JSON.parse((await exportBackup(d)).text)
+    raw.tables.media = []
+    const parsed = parseBackup(JSON.stringify(raw))
+    expect(parsed.missing).toEqual({ images: 2, audios: 1 })
+    await expect(replaceAll(d, parsed.file)).rejects.toThrow('подтверждение')
+    expect(await snapshot(d)).toEqual(before)
+    await replaceAll(d, parsed.file, { allowMissingMedia: true })
+    const after = await snapshot(d)
+    expect(after.profile[0].avatarId).toBeUndefined()
+    expect(after.cards.every((c) => !c.imageId && !c.audioId)).toBe(true)
+    expect(after.cards.map((c) => c.id)).toEqual(before.cards.map((c) => c.id))
+    expect(after.reviewLogs).toEqual(before.reviewLogs)
+    expect(after.days).toEqual(before.days)
+    expect(after.profile[0].totalXp).toBe(before.profile[0].totalXp)
+    expect(parseBackup((await exportBackup(d)).text).missing).toEqual({ images: 0, audios: 0 })
+    expect(parsed.file.tables.profile?.avatarId).toBeDefined()
+  })
+
+  it('при отсутствии только записи сохраняет фото и аватар', async () => {
+    const d = freshDb()
+    await seed(d)
+    const raw = JSON.parse((await exportBackup(d)).text)
+    raw.tables.media = raw.tables.media.filter((m: { kind: string }) => m.kind === 'image')
+    const { file, missing } = parseBackup(JSON.stringify(raw))
+    expect(missing).toEqual({ images: 0, audios: 1 })
+    await replaceAll(d, file, { allowMissingMedia: true })
+    expect(await d.media.count()).toBe(2)
+    expect((await d.profile.get('me'))?.avatarId).toBeDefined()
+    expect((await d.cards.toArray()).some((c) => c.imageId)).toBe(true)
+  })
+
+  it('повторы ключей в каждой таблице блокируют даже предпросмотр', async () => {
+    const d = freshDb()
+    await seed(d)
+    const text = (await exportBackup(d)).text
+    for (const name of ['decks', 'cards', 'media', 'reviewLogs', 'days', 'quests']) {
+      const t = JSON.parse(text)
+      t.tables[name].push(t.tables[name][0])
+      expect(bad(JSON.stringify(t)), name).toThrow('повторяющиеся')
+    }
+  })
+
+  it('нельзя пропустить повреждённые данные вместе с отсутствующим фото', async () => {
+    const d = freshDb()
+    await seed(d)
+    const text = (await exportBackup(d)).text
+    for (const change of [
+      { decks: [] }, { cards: [] }, { days: undefined }, { reviewLogs: undefined }, { days: [] }, { reviewLogs: [] },
+      { days: [{ dayKey: '2026-02-31' }] }, { days: [{ dayKey: '2026-02-01', xp: -1 }] },
+      { days: [{ dayKey: '2026-02-01', correct: 2, reviews: 1 }] },
+      { profile: { level: 0, totalXp: 0 } }, { reviewLogs: [{ ...JSON.parse(text).tables.reviewLogs[0], rating: 7 }] },
+    ]) {
+      const raw = JSON.parse(text)
+      Object.assign(raw.tables, { media: [] }, change)
+      expect(bad(JSON.stringify(raw))).toThrow(BackupError)
+    }
+    const raw = JSON.parse(text)
+    raw.tables.profile.avatarId = raw.tables.media.find((m: {kind: string}) => m.kind === 'audio').id
+    expect(bad(JSON.stringify(raw))).toThrow('перепутаны')
+    raw.tables.profile.avatarId = undefined
+    raw.tables.cards[0].due = null
+    expect(bad(JSON.stringify(raw))).toThrow(BackupError)
   })
 
   it('base64 туда и обратно', () => {

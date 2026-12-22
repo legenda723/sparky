@@ -13,15 +13,17 @@ import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from '../db/types'
 export const BACKUP_FORMAT = 1
 export const BACKUP_APP = 'sparky'
 
-const date = z.coerce.date()
-const ms = z.number()
+const date = z.union([z.date(), z.iso.date(), z.iso.datetime({ offset: true }), z.number()]).pipe(z.coerce.date())
+const ms = z.number().int().min(-8640000000000000).max(8640000000000000)
+const count = z.number().int().nonnegative()
+const nonblank = z.string().refine((value) => value.trim().length > 0)
 const day0 = emptyDay('')
 const S = DEFAULT_SETTINGS
 const P = DEFAULT_PROFILE
 
 const deck = z.looseObject({
-  id: z.string(),
-  title: z.string(),
+  id: nonblank,
+  title: nonblank,
   emoji: z.string().default('📚'),
   color: z.enum(['green', 'blue', 'orange', 'purple', 'pink', 'teal']).catch('green'),
   order: z.number().default(0),
@@ -32,17 +34,17 @@ const deck = z.looseObject({
 
 const card = z
   .looseObject({
-    id: z.string(),
-    deckId: z.string(),
+    id: nonblank,
+    deckId: nonblank,
     order: z.number().default(0),
-    front: z.string(),
-    back: z.string(),
+    front: nonblank,
+    back: nonblank,
     transcription: z.string().optional(),
     example: z.string().optional(),
     exampleTranslation: z.string().optional(),
     note: z.string().optional(),
-    imageId: z.string().optional(),
-    audioId: z.string().optional(),
+    imageId: nonblank.optional(),
+    audioId: nonblank.optional(),
     createdAt: ms.default(0),
     updatedAt: ms.default(0),
     suspended: z.boolean().default(false),
@@ -50,72 +52,73 @@ const card = z
     introducedAt: ms.optional(),
     // Поля FSRS: нет — значит слово ещё новое.
     due: date.optional(),
-    stability: z.number().default(0),
-    difficulty: z.number().default(0),
+    stability: z.number().nonnegative().default(0),
+    difficulty: z.number().nonnegative().default(0),
     elapsed_days: z.number().default(0),
-    scheduled_days: z.number().default(0),
-    learning_steps: z.number().default(0),
-    reps: z.number().default(0),
-    lapses: z.number().default(0),
+    scheduled_days: count.default(0),
+    learning_steps: count.default(0),
+    reps: count.default(0),
+    lapses: count.default(0),
     state: z.number().int().min(0).max(3).default(0),
     last_review: date.optional(),
   })
+  .refine((c) => c.state === 0 ? c.reps === 0 : c.due !== undefined && c.reps > 0 && c.stability > 0)
   .transform((c) => ({ ...c, due: c.due ?? new Date(c.createdAt) }))
 
 const media = z.looseObject({
-  id: z.string(),
+  id: nonblank,
   kind: z.enum(['image', 'audio']),
   mime: z.string(),
   /** Содержимое фото или записи в base64. */
-  data: z.base64(),
+  data: z.base64().min(1),
   width: z.number().optional(),
   height: z.number().optional(),
-  durationMs: z.number().optional(),
+  durationMs: count.optional(),
   createdAt: ms.default(0),
 })
 
 const reviewLog = z.looseObject({
-  id: z.number().int().optional(),
-  cardId: z.string(),
-  rating: z.number(),
-  state: z.number(),
+  id: z.number().int().positive().optional(),
+  cardId: nonblank,
+  rating: z.number().int().min(1).max(4),
+  state: count.max(3),
   due: date,
-  stability: z.number(),
-  difficulty: z.number(),
+  stability: z.number().nonnegative(),
+  difficulty: z.number().nonnegative(),
   elapsed_days: z.number().default(0),
   review: date,
   exerciseType: z.string().default('flip'),
-  durationMs: z.number().default(0),
+  durationMs: count.default(0),
 })
 
 const dayRecord = z.looseObject({
-  dayKey: z.string(),
-  xp: z.number().default(day0.xp),
-  lessons: z.number().default(day0.lessons),
-  reviews: z.number().default(day0.reviews),
-  newLearned: z.number().default(day0.newLearned),
-  correct: z.number().default(day0.correct),
-  wrong: z.number().default(day0.wrong),
-  msSpent: z.number().default(day0.msSpent),
+  dayKey: z.iso.date(),
+  xp: count.default(day0.xp),
+  lessons: count.default(day0.lessons),
+  reviews: count.default(day0.reviews),
+  newLearned: count.default(day0.newLearned),
+  correct: count.default(day0.correct),
+  wrong: count.default(day0.wrong),
+  msSpent: count.default(day0.msSpent),
   goalMet: z.boolean().default(day0.goalMet),
   freezeUsed: z.boolean().default(day0.freezeUsed),
   // Этап 8: в старых файлах этих полей нет.
-  bestCombo: z.number().default(0),
-  perfectLessons: z.number().default(0),
+  bestCombo: count.default(0),
+  perfectLessons: count.default(0),
   streakDay: z.boolean().default(false),
-  extraNew: z.number().default(0),
+  extraNew: count.default(0),
   planShown: z.boolean().default(false),
 })
 
 const profile = z.looseObject({
   id: z.literal('me').default('me'),
-  totalXp: z.number().default(P.totalXp),
-  level: z.number().default(P.level),
+  totalXp: count,
+  level: count.min(1).default(P.level),
   gems: z.number().default(P.gems),
-  streak: z.number().default(P.streak),
-  bestStreak: z.number().default(P.bestStreak),
-  lastStreakDay: z.string().optional(),
-  freezes: z.number().default(P.freezes),
+  streak: count.default(P.streak),
+  bestStreak: count.default(P.bestStreak),
+  lastStreakDay: z.iso.date().optional(),
+  freezes: count.max(2).default(P.freezes),
   mascotItems: z.array(z.string()).default([]),
   unlockedThemes: z.array(z.string()).default([]),
   achievements: z.array(z.string()).default([]),
@@ -124,13 +127,13 @@ const profile = z.looseObject({
   backupNudgeAt: ms.optional(),
   // База версии 2: в старых файлах имени и фото нет.
   name: z.string().default(P.name),
-  avatarId: z.string().optional(),
+  avatarId: nonblank.optional(),
 })
 
 const questDay = z.looseObject({
-  dayKey: z.string(),
+  dayKey: z.iso.date(),
   quests: z
-    .array(z.looseObject({ kind: z.string(), target: z.number(), progress: z.number().default(0), done: z.boolean().default(false) }))
+    .array(z.looseObject({ kind: z.enum(['xp', 'combo', 'reviews', 'perfect', 'newWords', 'lessons', 'minutes']), target: count.min(1), progress: count.default(0), done: z.boolean().default(false) }))
     .default([]),
   chestClaimed: z.boolean().default(false),
 })
@@ -141,9 +144,9 @@ const settings = z.looseObject({
   sound: z.boolean().default(S.sound),
   haptics: z.boolean().default(S.haptics),
   dailyGoalXp: z.number().default(S.dailyGoalXp),
-  newPerDay: z.number().default(S.newPerDay),
-  lessonSize: z.number().default(S.lessonSize),
-  reviewLimit: z.number().default(S.reviewLimit),
+  newPerDay: count.default(S.newPerDay),
+  lessonSize: count.min(1).default(S.lessonSize),
+  reviewLimit: count.default(S.reviewLimit),
   retention: z.number().min(0.7).max(0.99).catch(S.retention),
   voiceURI: z.string().optional(),
   speechRate: z.number().default(S.speechRate),
@@ -155,13 +158,13 @@ export const backupSchema = z.looseObject({
   format: z.literal(BACKUP_FORMAT),
   exportedAt: date,
   tables: z.looseObject({
-    // Колоды и слова есть в любом настоящем файле (пусть и пустыми списками): без них это не бэкап,
+    // Колоды, слова, журнал и дни есть в любом настоящем файле (пусть и пустыми списками): без них это не бэкап,
     // и «Заменить всё» стёрло бы телефон. Таблицы, которые появятся позже, — с .default([]).
     decks: z.array(deck),
     cards: z.array(card),
     media: z.array(media).default([]),
-    reviewLogs: z.array(reviewLog).default([]),
-    days: z.array(dayRecord).default([]),
+    reviewLogs: z.array(reviewLog),
+    days: z.array(dayRecord),
     profile: profile.nullable().default(null),
     quests: z.array(questDay).default([]),
     settings: settings.nullable().default(null),

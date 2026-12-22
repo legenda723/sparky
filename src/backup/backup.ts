@@ -1,4 +1,5 @@
 // Бэкап (SPEC → 8.3): все таблицы, фото и записи — в один JSON-файл; восстановление — только «Заменить всё».
+import { BackupError, inspectTables, tablesForRestore } from './integrity'
 import type { SparkyDb } from '../db/db'
 import { DEFAULT_PROFILE, type Card, type Deck, type Media, type Profile, type Settings } from '../db/types'
 import { BACKUP_APP, BACKUP_FORMAT, backupSchema, type BackupFile } from './schema'
@@ -89,7 +90,7 @@ export async function exportBackup(db: SparkyDb, now = new Date()): Promise<Prep
 }
 
 /** Почему файл не подошёл — текст для владельца. */
-export class BackupError extends Error {}
+export { BackupError }
 
 /**
  * Шаги перевода старых форматов: MIGRATIONS[n] переводит файл формата n в n + 1.
@@ -99,6 +100,7 @@ const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string
 
 export interface ParsedBackup {
   file: BackupFile
+  missing: { images: number; audios: number }
   summary: BackupSummary
 }
 
@@ -132,8 +134,10 @@ export function parseBackup(text: string): ParsedBackup {
   if (!result.success) throw new BackupError('Файл повреждён — восстановить из него нельзя')
   const file = result.data
   const { tables } = file
+  const missing = inspectTables(tables)
   return {
     file,
+    missing: { images: missing.image.size, audios: missing.audio.size },
     summary: summarize(tables.decks as Deck[], tables.cards as Card[], tables.media, tables.reviewLogs.length),
   }
 }
@@ -142,8 +146,8 @@ export function parseBackup(text: string): ParsedBackup {
  * «Заменить всё»: стирает всё на телефоне и кладёт данные из файла — одной транзакцией
  * (при любой ошибке остаются старые данные). Отметка последнего бэкапа — время создания файла.
  */
-export async function replaceAll(db: SparkyDb, file: BackupFile): Promise<void> {
-  const { tables } = file
+export async function replaceAll(db: SparkyDb, file: BackupFile, options?: { allowMissingMedia: true }): Promise<void> {
+  const tables = tablesForRestore(file, options?.allowMissingMedia === true)
   const media: Media[] = tables.media.map(({ data, ...rest }) => ({
     ...rest,
     blob: new Blob([base64ToBytes(data)], { type: rest.mime }),
@@ -166,7 +170,9 @@ export async function replaceAll(db: SparkyDb, file: BackupFile): Promise<void> 
       await db.decks.bulkAdd(tables.decks as Deck[])
       await db.cards.bulkAdd(tables.cards as Card[])
       await db.media.bulkAdd(media)
-      await db.reviewLogs.bulkAdd(tables.reviewLogs)
+      // Старые файлы могут содержать оценки без номера. Сначала занимаем заданные номера.
+      await db.reviewLogs.bulkAdd(tables.reviewLogs.filter((r) => r.id !== undefined))
+      await db.reviewLogs.bulkAdd(tables.reviewLogs.filter((r) => r.id === undefined))
       await db.days.bulkAdd(tables.days)
       await db.quests.bulkAdd(tables.quests)
       await db.profile.add(profile)
