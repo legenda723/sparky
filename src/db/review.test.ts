@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto'
 import { Rating, State } from 'ts-fsrs'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildLesson } from '../srs/lesson'
+import { saveLessonStep } from './lessonStep'
+import { buildLesson, startLesson } from '../srs/lesson'
 import { outcomes } from '../srs/scheduler'
 import { addCards } from './cards'
 import { SparkyDb } from './db'
@@ -132,6 +133,44 @@ describe('сохранение ответа', () => {
     const saved = (await db.cards.get(inMemory.id))!
     expect(saved.back).toBe('яблоко (фрукт)')
     expect(saved.state).toBe(State.Learning)
+  })
+
+  it('сбой в конце откатывает и ответ, и итог, повтор после открытия даёт одну запись', async () => {
+    const { db, cards: [before] } = await setup()
+    const outcome = outcomes(before, T, 0.9)[Rating.Easy]
+    const next = startLesson({ tasks: [], newCount: 1, reviewCount: 0 })
+    const save = () => saveLessonStep(db, T, next, () =>
+      saveAnswer(db, { before, grade: Rating.Easy, outcome, exerciseType: 'flip', durationMs: 1200, xp: 2 }))
+    let broken = true
+    db.days.hook('updating', (changes) => {
+      if ('lessons' in changes && broken) throw new Error('Сбой итога')
+    })
+    await expect(save()).rejects.toThrow('Сбой итога')
+    db.close()
+    await db.open()
+    expect(await db.cards.get(before.id)).toEqual(before)
+    expect(await db.reviewLogs.count()).toBe(0)
+    expect(await db.days.count()).toBe(0)
+    expect(await db.profile.count()).toBe(0)
+    broken = false
+    const saved = await save()
+    expect(saved.finish?.result.streak?.counted).toBe(true)
+    db.close()
+    await db.open()
+    expect(await db.reviewLogs.count()).toBe(1)
+    expect(await db.cards.get(before.id)).toEqual(outcome.card)
+    expect(await db.days.get('2026-10-18')).toMatchObject({ xp: 12, lessons: 1, reviews: 1 })
+    expect(await db.profile.get('me')).toMatchObject({ totalXp: 12, streak: 1 })
+  })
+
+  it('повторная отмена не списывает XP второй раз', async () => {
+    const { db, cards: [before] } = await setup()
+    const outcome = outcomes(before, T, 0.9)[Rating.Good]
+    const token = await saveAnswer(db, { before, grade: Rating.Good, outcome, exerciseType: 'flip', durationMs: 900, xp: 2 })
+    await undoAnswer(db, token)
+    await expect(undoAnswer(db, token)).rejects.toThrow()
+    expect(await db.profile.get('me')).toMatchObject({ totalXp: 0 })
+    expect(await db.days.get('2026-10-18')).toMatchObject({ xp: 0, reviews: 0 })
   })
 
   it('урок завершён — +1 урок к дню', async () => {

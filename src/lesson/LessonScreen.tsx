@@ -118,6 +118,14 @@ export default function LessonScreen() {
       return p ? [p] : []
     })
 
+  const saving = lesson.writeStatus === 'saving' || lesson.writeStatus === 'slow'
+  const failed = lesson.writeStatus === 'answer' || lesson.writeStatus === 'undo'
+  const undoFailed = lesson.writeStatus === 'undo'
+  const exitText = saving ? 'Сохраняю изменения…'
+    : undoFailed ? 'Последняя оценка осталась в журнале.'
+    : failed ? 'Последний ответ не сохранён. Предыдущие ответы останутся.'
+    : 'Ответы уже сохранены.'
+
   let body = null
   let key = 'loading'
   if (state && state.queue.length === 0) {
@@ -168,7 +176,6 @@ export default function LessonScreen() {
         accuracy={accuracy(state)}
         elapsedMs={lesson.elapsedMs}
         bestStreak={state.bestStreak}
-        // Урок ещё записывается (обычно мгновенно) или праздников нет — сразу на «Путь».
         onDone={() => (lesson.celebrations?.length ? setParty(0) : leave())}
         doneLabel={lesson.celebrations?.length ? 'Далее' : 'Готово'}
         title={isTraining(state) ? 'Тренировка пройдена!' : 'Урок пройден!'}
@@ -222,19 +229,36 @@ export default function LessonScreen() {
         </div>
       )}
       {inLesson && <ReactionPill reaction={lesson.reaction} />}
-      <main className="relative flex-1 overflow-hidden">
+      <main inert={saving || failed} className="relative flex-1 overflow-hidden">
         <AnimatePresence initial={false}>
           <motion.div key={key} variants={TASK_FADE} initial="enter" animate="center" exit="exit" className="absolute inset-0">
             {body}
           </motion.div>
         </AnimatePresence>
       </main>
+      {failed && (
+        <div role="alert" className="absolute inset-x-0 bottom-0 top-[calc(56px+var(--safe-top))] flex flex-col bg-bg items-center justify-center gap-3 px-4 text-center">
+          <Mascot size={120} />
+          <h1 className="m-0 text-heading font-black text-text">
+            {undoFailed ? 'Не удалось отменить оценку' : 'Ответ не сохранился'}
+          </h1>
+          <p className="m-0 text-small font-semibold text-muted">
+            {undoFailed ? 'Оценка пока в журнале.' : 'Попробуй сохранить ещё раз. Предыдущие ответы на месте.'}
+          </p>
+          <Button block onClick={lesson.retry}>Попробовать ещё</Button>
+        </div>
+      )}
+      {!confirmExit && lesson.writeStatus === 'slow' && (
+        <span role="status" className="absolute top-1/2 left-1/2 -translate-x-1/2 rounded-card bg-surface px-4 py-3 text-small font-extrabold text-text">
+          Сохраняю…
+        </span>
+      )}
       <Banner lesson={lesson} checked={checked} />
-      <Sheet open={confirmExit} onClose={() => setConfirmExit(false)} title="Выйти из урока?" text="Ответы уже сохранены.">
+      <Sheet open={confirmExit && inLesson} onClose={() => setConfirmExit(false)} title="Выйти из урока?" text={exitText}>
         <Button block onClick={() => setConfirmExit(false)}>
           Продолжить урок
         </Button>
-        <Button variant="secondary" block className="text-danger-ink!" onClick={leave}>
+        <Button variant="secondary" block disabled={saving} className={saving ? undefined : "text-danger-ink!"} onClick={leave}>
           Выйти
         </Button>
       </Sheet>

@@ -28,7 +28,7 @@ const FSRS_KEYS = [
  */
 async function putSchedule(db: SparkyDb, from: Card): Promise<void> {
   const stored = await db.cards.get(from.id)
-  if (!stored) return
+  if (!stored) throw new Error('Слово не найдено')
   const next: Card = { ...stored }
   for (const k of FSRS_KEYS) (next as unknown as Record<string, unknown>)[k] = from[k]
   await db.cards.put(next)
@@ -91,6 +91,7 @@ export async function saveAnswer(db: SparkyDb, a: AnswerInput): Promise<UndoToke
 /** «Отменить последнюю оценку»: слово — как было, запись журнала — убрать, итоги дня — назад. */
 export async function undoAnswer(db: SparkyDb, u: UndoToken): Promise<void> {
   await db.transaction('rw', [db.cards, db.reviewLogs, ...dayTables(db)], async () => {
+    if (!(await db.reviewLogs.get(u.logId))) throw new Error('Оценка уже отменена')
     await putSchedule(db, u.cardBefore)
     await db.reviewLogs.delete(u.logId)
     await changeDay(db, u.dayKey, { delta: u.delta, sign: -1, restoreCombo: u.comboBefore })
@@ -101,7 +102,8 @@ export async function undoAnswer(db: SparkyDb, u: UndoToken): Promise<void> {
 export async function markIntroduced(db: SparkyDb, id: string, at: Date, durationMs: number): Promise<void> {
   await db.transaction('rw', [db.cards, ...dayTables(db)], async () => {
     const card = await db.cards.get(id)
-    if (card && card.introducedAt === undefined) await db.cards.update(id, { introducedAt: at.getTime() })
+    if (!card) throw new Error('Слово не найдено')
+    if (card.introducedAt === undefined) await db.cards.update(id, { introducedAt: at.getTime() })
     await changeDay(db, dayKey(at), { delta: { msSpent: Math.round(durationMs) } })
   })
 }

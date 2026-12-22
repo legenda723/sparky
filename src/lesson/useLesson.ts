@@ -1,11 +1,13 @@
 // Ход урока на экране: очередь заданий, сохранение каждого ответа сразу, плашка ответа и «Отменить оценку».
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { State } from 'ts-fsrs'
 import { navigate, parseLessonTarget } from '../app/routes'
 import { setUpdateBlocked } from '../app/updates'
 import { db } from '../db/db'
 import { feedback } from '../feedback/feedback'
-import { claimPlanScreen, ensureQuests, finishLesson, planStatus } from '../db/game'
+import { saveLessonStep } from '../db/lessonStep'
+import { useLessonWrite } from './useLessonWrite'
+import { ensureQuests } from '../db/game'
 import {
   loadLessonInput,
   markIntroduced,
@@ -18,7 +20,7 @@ import type { Card, Settings } from '../db/types'
 import { lessonCelebrations, type Celebration } from '../game/celebrate'
 import { nodeCardIds } from '../game/path'
 import { questNews, type Quest } from '../game/quests'
-import { answerXp, isPerfect, lessonXp, practiceXp, trainingLessonXp, XP } from '../game/xp'
+import { answerXp, lessonXp, practiceXp, trainingLessonXp, XP } from '../game/xp'
 import { stopSpeech } from '../media/speech'
 import { now } from '../srs/clock'
 import type { PoolCard } from '../srs/exercise'
@@ -70,6 +72,8 @@ export interface Checked {
 }
 
 export interface LessonApi {
+  writeStatus: ReturnType<typeof useLessonWrite>['status']
+  retry: () => void
   loaded: Loaded | null
   state: LessonState | null
   /** Проверенный ответ, ждущий «ДАЛЕЕ». */
@@ -115,13 +119,9 @@ export function useLesson(): LessonApi {
   // Задания дня в начале урока — чтобы в конце понять, что выполнено именно этим уроком.
   const questsBefore = useRef<Quest[]>([])
   const startedAt = useRef(Date.now())
-  // Записи в базу идут строго по очереди: быстрые касания не обгоняют друг друга.
-  const chain = useRef<Promise<unknown>>(Promise.resolve())
+  const write = useLessonWrite()
   const reactionId = useRef(0)
-  // Номер последнего действия: отмена предлагается только для самой последней оценки.
-  const actionSeq = useRef(0)
-  // Отмена для проверенного ответа — становится доступной после «ДАЛЕЕ».
-  const pendingUndo = useRef<{ prev: LessonState; token: Promise<UndoToken | undefined> } | null>(null)
+  const pendingUndo = useRef<UndoSnapshot | null>(null)
   // Свежее состояние для обработчиков касаний: гаснущее задание держит старые обработчики,
   // и касание по нему не должно откатить урок назад.
   const live = useRef<{ state: LessonState | null; loaded: Loaded | null; checked: Checked | null }>({
@@ -149,20 +149,8 @@ export function useLesson(): LessonApi {
   const isCurrent = (kinds: TaskKind[], cardId: string) => {
     const { state: s, checked: c } = live.current
     const task = s ? currentTask(s) : undefined
-    return !c && task !== undefined && kinds.includes(task.kind) && task.cardId === cardId
+    return !write.busy.current && s === state && !c && task !== undefined && kinds.includes(task.kind) && task.cardId === cardId
   }
-
-  const enqueue = useCallback(
-    <T>(job: () => Promise<T>): Promise<T | undefined> => {
-      const p = chain.current.then(job).catch(() => {
-        toast({ message: 'Не получилось сохранить ответ' })
-        return undefined
-      })
-      chain.current = p
-      return p
-    },
-    [toast],
-  )
 
   // Во время урока обновление приложения ждёт (SPEC 8.3).
   useEffect(() => {
@@ -179,7 +167,7 @@ export function useLesson(): LessonApi {
       try {
         const at = now()
         const input = await loadLessonInput(db, at)
-        questsBefore.current = await ensureQuests(db, at).catch(() => [])
+        questsBefore.current = await ensureQuests(db, at)
         const target = parseLessonTarget(window.location.hash)
         const mode =
           target.kind === 'node'
@@ -222,35 +210,25 @@ export function useLesson(): LessonApi {
 
   const react = (kind: Reaction['kind']) => setReaction({ kind, id: ++reactionId.current })
 
-  /** Урок закончился этим ответом: время, бонус за завершение, день в стрик — сразу в базу; потом праздники. */
-  const finishIfDone = (next: LessonState) => {
-    if (!isFinished(next)) return
-    setElapsedMs(Date.now() - startedAt.current)
-    setUndoSnap(null)
-    const training = isTraining(next)
-    void enqueue(async () => {
-      const at = now()
-      // Тренировка засчитывает день, только если учить сегодня больше нечего (SPEC 8.1); бонус — вдвое меньше.
-      const result = await finishLesson(
-        db,
-        at,
-        training
-          ? { xp: trainingLessonXp(next.checkedWrong, next.checked), countsStreak: (await planStatus(db, at)).done, training: true }
-          : { xp: lessonXp(next.checkedWrong, next.checked), perfect: isPerfect(next.checkedWrong, next.checked) },
-      )
-      // «План на сегодня выполнен!» — раз в день, после обычного урока.
-      const plan = training ? null : await claimPlanScreen(db, at).catch(() => null)
-      return { result, plan }
-    }).then((r) => {
-      if (!r) return setCelebrations([])
-      const list = lessonCelebrations({
-        quests: questNews(questsBefore.current, r.result.quests),
-        streak: r.result.streak,
-        levelBefore: r.result.levelBefore,
-        levelAfter: r.result.levelAfter,
-        achievements: r.result.achievements,
-      })
-      setCelebrations(r.plan ? [...list, { kind: 'plan', freshLeft: r.plan.freshLeft, extraEstimate: r.plan.extraEstimate }] : list)
+  function save<T>(next: LessonState, job: (at: Date) => Promise<T>, saved: (value: T) => void) {
+    const at = now()
+    const elapsed = Date.now() - startedAt.current
+    write.run('answer', () => saveLessonStep(db, at, next, () => job(at)), ({ value, finish }) => {
+      setUndoSnap(null)
+      pendingUndo.current = null
+      if (finish) {
+        setElapsedMs(elapsed)
+        const { result, plan } = finish
+        const list = lessonCelebrations({
+          quests: questNews(questsBefore.current, result.quests),
+          streak: result.streak,
+          levelBefore: result.levelBefore,
+          levelAfter: result.levelAfter,
+          achievements: result.achievements,
+        })
+        setCelebrations(plan ? [...list, { kind: 'plan', freshLeft: plan.freshLeft, extraEstimate: plan.extraEstimate }] : list)
+      }
+      saved(value)
     })
   }
 
@@ -271,11 +249,7 @@ export function useLesson(): LessonApi {
       l = { ...loaded, pool, poolById: new Map(loaded.poolById).set(cardId, fresh) }
     }
     const next = prepare(afterIntro(state, cardId), l)
-    actionSeq.current++
-    commit(next, l)
-    setUndoSnap(null)
-    void enqueue(() => markIntroduced(db, cardId, now(), durationMs))
-    finishIfDone(next)
+    save(next, (at) => markIntroduced(db, cardId, at, durationMs), () => commit(next, l))
   }
 
   /** Оценка FSRS: считает XP, сохраняет одной транзакцией, двигает урок. */
@@ -294,44 +268,36 @@ export function useLesson(): LessonApi {
     const next = prepare(afterGrade(state, cardId, g, outcome.card.due, outcome.log.review, xp, selfGraded), l)
     // Лучшая серия дня (задание «N верных подряд») — только задания, которые проверяет приложение.
     const combo = selfGraded ? undefined : next.streak
-    const token = enqueue(() => saveAnswer(db, { before, grade: g, outcome, exerciseType: exercise, durationMs, xp, combo }))
-    return { prev: state, next, l, token, ok }
+    const record = () => saveAnswer(db, { before, grade: g, outcome, exerciseType: exercise, durationMs, xp, combo })
+    return { prev: state, next, l, record, ok }
   }
 
   const gradeFlip = (cardId: string, g: Grade, outcome: Outcome<Card>, durationMs: number) => {
     if (!isCurrent(['graded'], cardId)) return
     const r = applyGrade(cardId, g, outcome, durationMs, 'flip')
     if (!r) return
-    commit(r.next, r.l)
-    const comesBack = r.next.returns[cardId] !== r.prev.returns[cardId]
-    react(g === Rating.Again ? (comesBack ? 'again' : 'later') : g === Rating.Hard ? 'hard' : 'correct')
-    if (isFinished(r.next)) feedback('finish')
-    // Серию переворот не продлевает — звук «серия» здесь не звучит.
-    else feedback(r.ok ? 'correct' : 'wrong')
-    const seq = ++actionSeq.current
-    setUndoSnap(null)
-    void r.token.then((token) => {
-      // Конец урока не отменяется — итог уже показан.
-      if (token && seq === actionSeq.current && !isFinished(r.next)) setUndoSnap({ state: r.prev, token })
+    if (!isFinished(r.next)) feedback(r.ok ? 'correct' : 'wrong')
+    save(r.next, r.record, (token) => {
+      commit(r.next, r.l)
+      const comesBack = r.next.returns[cardId] !== r.prev.returns[cardId]
+      react(g === Rating.Again ? (comesBack ? 'again' : 'later') : g === Rating.Hard ? 'hard' : 'correct')
+      if (isFinished(r.next)) feedback('finish')
+      else setUndoSnap({ state: r.prev, token })
     })
-    finishIfDone(r.next)
   }
 
   const check = (cardId: string, answer: AutoAnswer) => {
     const { state, loaded } = live.current
     if (!state || !loaded || !isCurrent(['graded', 'easy', 'practice'], cardId)) return
     const task = currentTask(state)!
-    actionSeq.current++
-    setUndoSnap(null)
-    pendingUndo.current = null
     if (task.kind === 'easy' || task.kind === 'practice') {
       // Лёгкое задание в конце и задания тренировки: без оценки FSRS, половина XP.
       const xp = practiceXp(answer.correct)
       const next = prepare(afterPractice(state, xp, answer.correct, task.kind === 'practice'), loaded)
-      void enqueue(() => savePractice(db, now(), xp, answer.durationMs, next.streak))
       answerSound(answer.correct, next)
-      showChecked({ correct: answer.correct, cardId, exercise: answer.type, next })
-      finishIfDone(next)
+      save(next, (at) => savePractice(db, at, xp, answer.durationMs, next.streak), () => {
+        showChecked({ correct: answer.correct, cardId, exercise: answer.type, next })
+      })
       return
     }
     const card = loaded.cards.get(cardId)
@@ -341,56 +307,49 @@ export function useLesson(): LessonApi {
     const r = applyGrade(cardId, g, outcome, answer.durationMs, answer.type)
     if (!r) return
     answerSound(r.ok, r.next)
-    showChecked({ correct: r.ok, typo: answer.typo, cardId, exercise: answer.type, next: r.next }, r.l)
-    if (!isFinished(r.next)) pendingUndo.current = { prev: r.prev, token: r.token }
-    finishIfDone(r.next)
+    save(r.next, r.record, (token) => {
+      showChecked({ correct: r.ok, typo: answer.typo, cardId, exercise: answer.type, next: r.next }, r.l)
+      if (!isFinished(r.next)) pendingUndo.current = { state: r.prev, token }
+    })
   }
 
   const pairsDone = (durationMs: number) => {
     const { state, loaded } = live.current
     const task = state ? currentTask(state) : undefined
-    if (!state || !loaded || live.current.checked || task?.kind !== 'pairs') return
-    actionSeq.current++
-    setUndoSnap(null)
-    pendingUndo.current = null
+    if (write.busy.current || !state || !loaded || live.current.checked || task?.kind !== 'pairs') return
     const xp = practiceXp(true) * (task.pairIds?.length ?? 0)
     const next = prepare(afterPractice(state, xp), loaded)
-    void enqueue(() => savePractice(db, now(), xp, durationMs))
     feedback('correct')
-    showChecked({ correct: true, cardId: '', exercise: 'pairs', ms: durationMs, next })
-    finishIfDone(next)
+    save(next, (at) => savePractice(db, at, xp, durationMs), () => {
+      showChecked({ correct: true, cardId: '', exercise: 'pairs', ms: durationMs, next })
+    })
   }
 
   const next = () => {
     const c = live.current.checked
-    if (!c) return
+    if (!c || checked !== c || write.busy.current) return
     commit(c.next)
     if (isFinished(c.next)) {
       feedback('finish')
       return
     }
-    const pu = pendingUndo.current
+    setUndoSnap(pendingUndo.current)
     pendingUndo.current = null
-    if (!pu) return
-    const seq = actionSeq.current
-    void pu.token.then((token) => {
-      if (token && seq === actionSeq.current) setUndoSnap({ state: pu.prev, token })
-    })
   }
 
   const undo = () => {
     const { loaded } = live.current
-    if (!undoSnap || !loaded || live.current.checked) return
+    if (!undoSnap || !loaded || live.current.checked || live.current.state !== state) return
     const { state: prev, token } = undoSnap
-    actionSeq.current++
-    setUndoSnap(null)
-    setUndoCount((n) => n + 1)
-    commit(prev, {
-      ...loaded,
-      cards: new Map(loaded.cards).set(token.cardBefore.id, token.cardBefore),
+    write.run('undo', () => undoAnswer(db, token), () => {
+      setUndoSnap(null)
+      setUndoCount((n) => n + 1)
+      commit(prev, {
+        ...loaded,
+        cards: new Map(loaded.cards).set(token.cardBefore.id, token.cardBefore),
+      })
+      react('undo')
     })
-    react('undo')
-    void enqueue(() => undoAnswer(db, token))
   }
 
   const shown = checked?.next ?? state
@@ -398,7 +357,9 @@ export function useLesson(): LessonApi {
     loaded,
     state,
     checked,
-    canUndo: undoSnap !== null && !checked,
+    writeStatus: write.status,
+    retry: write.retry,
+    canUndo: write.status === 'idle' && undoSnap !== null && !checked,
     reaction,
     elapsedMs,
     totalXp: shown
