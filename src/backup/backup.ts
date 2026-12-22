@@ -135,6 +135,18 @@ export function parseBackup(text: string): ParsedBackup {
   const file = result.data
   const { tables } = file
   const missing = inspectTables(tables)
+  // В старой копии дата последней оценки могла быть только в журнале.
+  // Без неё расписание пройдёт проверку типов, но путь не откроется.
+  if (tables.cards.some((c) => c.reps && !c.last_review)) {
+    const latest = new Map<string, Date>()
+    for (const log of tables.reviewLogs) {
+      const prev = latest.get(log.cardId)
+      if (!prev || prev < log.review) latest.set(log.cardId, log.review)
+    }
+    for (const c of tables.cards) {
+      if (c.reps && !c.last_review) c.last_review = latest.get(c.id)
+    }
+  }
   return {
     file,
     missing: { images: missing.image.size, audios: missing.audio.size },

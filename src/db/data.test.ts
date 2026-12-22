@@ -58,6 +58,16 @@ describe('колоды', () => {
 })
 
 describe('возврат колоды', () => {
+  it('двойное удаление не разделяет отметки колоды и её слов', async () => {
+    const d = freshDb()
+    const deck = await createDeck(d, { title: 'Еда', emoji: '🍎', color: 'green' })
+    const words = await addCards(d, deck.id, [{ front: 'apple', back: 'яблоко' }])
+    const [first, second] = await Promise.all([deleteDeck(d, deck.id, 100), deleteDeck(d, deck.id, 101)])
+    expect(second).toBe(first)
+    await restoreDeck(d, deck.id, second)
+    expect(await listCards(d, deck.id)).toEqual(words)
+  })
+
   it('на своё место; если место заняли — в конец', async () => {
     const d = freshDb()
     const a = await createDeck(d, { title: 'A', emoji: '🅰️', color: 'green' })

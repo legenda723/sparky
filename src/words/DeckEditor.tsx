@@ -1,5 +1,5 @@
 import { Check, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { db } from '../db/db'
 import { createDeck, deleteDeck, updateDeck } from '../db/decks'
 import type { Deck, DeckColor } from '../db/types'
@@ -9,6 +9,7 @@ import { FormSheet } from '../ui/FormSheet'
 import { Sheet } from '../ui/Sheet'
 import { useEditorSave } from './useEditorSave'
 import { TextField } from '../ui/TextField'
+import { useToast } from '../ui/Toast'
 import { usePress } from '../ui/usePress'
 import { DECK_COLOR_ORDER, DECK_COLORS, DECK_EMOJIS } from './deckLook'
 
@@ -28,6 +29,9 @@ export function DeckEditor({ open, deck, defaultTitle = '', onClose, onCreated, 
   const [title, setTitle] = useState('')
   const [emoji, setEmoji] = useState(DECK_EMOJIS[0])
   const [color, setColor] = useState<DeckColor>('green')
+  const deleting = useRef(false)
+  const toast = useToast()
+  const [removing, setRemoving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const { sheet, saving, failed, submit } = useEditorSave(open)
 
@@ -53,9 +57,20 @@ export function DeckEditor({ open, deck, defaultTitle = '', onClose, onCreated, 
   }
 
   const remove = async () => {
-    if (!deck) return
-    const stamp = await deleteDeck(db, deck.id)
+    if (!deck || deleting.current) return
+    deleting.current = true
+    setRemoving(true)
+    let stamp: number
+    try {
+      stamp = await deleteDeck(db, deck.id)
+    } catch {
+      deleting.current = false
+      setRemoving(false)
+      toast({ message: 'Не удалось удалить колоду. Попробуй ещё раз.' })
+      return
+    }
     setConfirmDelete(false)
+    setRemoving(false)
     onClose()
     onDeleted?.(deck, stamp)
   }
@@ -106,7 +121,10 @@ export function DeckEditor({ open, deck, defaultTitle = '', onClose, onCreated, 
             block
             icon={<Trash2 size={20} />}
             className="mt-2 text-danger-ink!"
-            onClick={() => setConfirmDelete(true)}
+            onClick={() => {
+              deleting.current = false
+              setConfirmDelete(true)
+            }}
           >
             Удалить колоду
           </Button>
@@ -115,6 +133,7 @@ export function DeckEditor({ open, deck, defaultTitle = '', onClose, onCreated, 
 
       <Sheet
         open={confirmDelete}
+        locked={removing}
         onClose={() => setConfirmDelete(false)}
         title={`Удалить «${deck?.title ?? ''}»?`}
         text="Колода и все её слова пропадут из списка. Пять секунд можно будет отменить."

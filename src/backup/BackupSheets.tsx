@@ -114,11 +114,19 @@ export function useRestore() {
   const toast = useToast()
   const input = useRef<HTMLInputElement>(null)
   const replacing = useRef(false)
+  const confirmation = useRef<ParsedBackup | null>(null)
   const [step, setStep] = useState<RestoreStep | null>(null)
   const [open, setOpen] = useState(false)
   const [saveOpen, setSaveOpen] = useState(false)
 
+  const cancel = () => {
+    if (replacing.current) return
+    confirmation.current = null
+    setOpen(false)
+  }
+
   const show = (s: RestoreStep) => {
+    confirmation.current = null
     setStep(s)
     setOpen(true)
   }
@@ -134,7 +142,8 @@ export function useRestore() {
   }
 
   const replace = async (parsed: ParsedBackup, partial: boolean) => {
-    if (replacing.current) return
+    if (replacing.current || confirmation.current !== parsed) return
+    confirmation.current = null
     replacing.current = true
     setStep({ kind: 'busy', parsed })
     try {
@@ -175,7 +184,7 @@ export function useRestore() {
     title = 'Не получилось'
     text = step.message
     buttons = (
-      <Button block variant="secondary" onClick={() => setOpen(false)}>
+      <Button block variant="secondary" onClick={cancel}>
         Понятно
       </Button>
     )
@@ -202,10 +211,13 @@ export function useRestore() {
         >
           Сохранить текущее
         </Button>
-        <Button block variant="danger" onClick={() => setStep({ kind: 'confirm', parsed })}>
+        <Button block variant="danger" onClick={() => {
+          confirmation.current = parsed
+          setStep({ kind: 'confirm', parsed })
+        }}>
           {warning ? 'Восстановить остальное' : 'Заменить всё'}
         </Button>
-        <Button block variant="secondary" onClick={() => setOpen(false)}>Отмена</Button>
+        <Button block variant="secondary" onClick={cancel}>Отмена</Button>
       </>
     )
   } else if (step) {
@@ -217,14 +229,13 @@ export function useRestore() {
         <Button block variant="danger" disabled={step.kind === 'busy'} onClick={() => void replace(parsed, !!warning)}>
           {step.kind === 'busy' ? 'Восстанавливаю…' : 'Да, заменить'}
         </Button>
-        <Button block variant="secondary" disabled={step.kind === 'busy'} onClick={() => setOpen(false)}>
+        <Button block variant="secondary" disabled={step.kind === 'busy'} onClick={cancel}>
           Отмена
         </Button>
       </>
     )
   }
 
-  const busy = step?.kind === 'busy'
   const ui = (
     <>
       <input
@@ -238,7 +249,7 @@ export function useRestore() {
           void onFile(file)
         }}
       />
-      <Sheet open={open} onClose={() => !busy && setOpen(false)} title={title} text={text}>
+      <Sheet open={open} locked={step?.kind === 'busy'} onClose={cancel} title={title} text={text}>
         {buttons}
       </Sheet>
       <SaveBackupSheet

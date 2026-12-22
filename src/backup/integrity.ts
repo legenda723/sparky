@@ -20,8 +20,10 @@ export function inspectTables(t: BackupFile['tables']) {
   unique(t.quests.map((q) => q.dayKey))
   unique(t.reviewLogs.flatMap((r) => r.id === undefined ? [] : [r.id]))
   unique(t.media.map((m) => m.id))
+  const reviews = new Map<string, number>()
   for (const log of t.reviewLogs) {
     if (!cards.has(log.cardId)) damaged('в журнале есть оценка неизвестного слова')
+    reviews.set(log.cardId, (reviews.get(log.cardId) ?? 0) + 1)
   }
   // В старых копиях встречаются дни без счётчика повторений, но не наоборот.
   if (t.days.reduce((n, d) => n + d.reviews, 0) > t.reviewLogs.length) damaged('не хватает оценок в журнале')
@@ -43,16 +45,25 @@ export function inspectTables(t: BackupFile['tables']) {
   for (const m of t.media) {
     if (!m.mime.toLowerCase().startsWith(m.kind + '/')) damaged('неверный тип файла')
   }
+  const attached = new Set<string>()
   const missing = { image: new Set<string>(), audio: new Set<string>() }
   function check(id: string | undefined, kind: 'image' | 'audio') {
     if (id === undefined) return
     const actual = media.get(id)
-    if (actual === kind) return
+    if (actual === kind) {
+      // При замене вложения прежний файл удаляется. У него должен быть один владелец.
+      if (attached.has(id)) damaged('один файл привязан к нескольким записям')
+      attached.add(id)
+      return
+    }
     if (actual || missing[kind === 'image' ? 'audio' : 'image'].has(id)) damaged('перепутаны фото и записи')
     missing[kind].add(id)
   }
   for (const c of t.cards) {
     if (!decks.has(c.deckId)) damaged('для слова нет колоды')
+    // В минимальном старом формате есть только часть истории.
+    const logged = reviews.get(c.id) ?? 0
+    if (logged > c.reps || (c.reps > 0 && !logged)) damaged('история оценок не совпадает со словами')
     check(c.imageId, 'image')
     check(c.audioId, 'audio')
   }

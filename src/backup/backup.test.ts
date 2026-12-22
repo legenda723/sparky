@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { addCard, addCards, deleteCard } from '../db/cards'
 import { SparkyDb } from '../db/db'
 import { createDeck, deleteDeck } from '../db/decks'
-import { finishLesson } from '../db/game'
+import { finishLesson, planStatus } from '../db/game'
 import { setAvatar, setProfileName } from '../db/profile'
 import { markIntroduced, saveAnswer } from '../db/review'
 import { updateSettings } from '../db/settings'
@@ -251,6 +251,22 @@ describe('бэкап: проверка файла', () => {
     expect(bad(JSON.stringify(raw))).toThrow(BackupError)
   })
 
+  it('отклоняет потерю истории, перенос оценки на новое слово и общее фото', async () => {
+    const d = freshDb()
+    await seed(d)
+    const text = (await exportBackup(d)).text
+    const raw = JSON.parse(text)
+    raw.tables.reviewLogs = []
+    raw.tables.days = []
+    expect(bad(JSON.stringify(raw))).toThrow('история оценок')
+    const moved = JSON.parse(text)
+    moved.tables.reviewLogs[0].cardId = moved.tables.cards.find((c: { reps: number }) => !c.reps).id
+    expect(bad(JSON.stringify(moved))).toThrow('история оценок')
+    const shared = JSON.parse(text)
+    shared.tables.cards[0].imageId = shared.tables.profile.avatarId
+    expect(bad(JSON.stringify(shared))).toThrow('один файл')
+  })
+
   it('base64 туда и обратно', () => {
     const bytes = new Uint8Array(100_000).map((_, i) => (i * 7) % 256)
     expect(base64ToBytes(bytesToBase64(bytes))).toEqual(bytes)
@@ -275,6 +291,7 @@ describe('бэкап: старые файлы открываются и в но�
       const { file, summary } = parseBackup(text)
       const d = freshDb()
       await replaceAll(d, file)
+      await expect(planStatus(d, new Date('2026-12-22T12:00'))).resolves.toMatchObject({ known: expect.any(Number) })
       expect(await d.decks.count()).toBe(file.tables.decks.length)
       expect(await d.cards.count()).toBe(file.tables.cards.length)
       expect(summary.cards).toBeGreaterThan(0)
@@ -298,6 +315,7 @@ describe('бэкап: старые файлы открываются и в но�
     const card = file.tables.cards[0]
     expect(card).toMatchObject({ suspended: false, state: 0, reps: 0, stability: 0, order: 0 })
     expect(card.due.getTime()).toBe(card.createdAt)
+    expect(file.tables.cards[1].last_review).toEqual(file.tables.reviewLogs[0].review)
     expect(file.tables.decks[0]).toMatchObject({ emoji: '📚', color: 'green', archived: false })
     expect(file.tables.settings).toMatchObject({ ...DEFAULT_SETTINGS, theme: 'dark' })
     expect(file.tables.days[0]).toMatchObject({ lessons: 1, xp: 0, goalMet: false })

@@ -1,6 +1,6 @@
 import { Undo2, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { navigate, openLesson } from '../app/routes'
 import { db } from '../db/db'
 import { moreNewWords } from '../db/game'
@@ -39,6 +39,13 @@ function Banner({ lesson, checked }: { lesson: LessonApi; checked: Checked | nul
   // Держим последний ответ, пока плашка уезжает.
   const [last, setLast] = useState<Checked | null>(null)
   if (checked && checked !== last) setLast(checked)
+  // Запись «Пар» начинается с последнего касания. Ждёт только плашка, пока гаснут плитки.
+  const [pairsReady, setPairsReady] = useState<Checked | null>(null)
+  useEffect(() => {
+    if (checked?.exercise !== 'pairs') return
+    const timer = setTimeout(() => setPairsReady(checked), 350)
+    return () => clearTimeout(timer)
+  }, [checked])
   const c = checked ?? last
   const card = c?.cardId ? lesson.loaded?.cards.get(c.cardId) : undefined
   const settings = lesson.loaded?.settings
@@ -76,7 +83,7 @@ function Banner({ lesson, checked }: { lesson: LessonApi; checked: Checked | nul
   }
   return (
     <AnswerBanner
-      open={checked !== null}
+      open={checked !== null && (checked.exercise !== 'pairs' || checked === pairsReady)}
       kind={!c || c.correct ? 'correct' : 'wrong'}
       title={title}
       action={

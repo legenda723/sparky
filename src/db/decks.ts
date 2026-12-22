@@ -46,15 +46,19 @@ export async function reorderDecks(db: SparkyDb, ids: Id[]): Promise<void> {
 
 /** Мягко удаляет колоду вместе с её карточками. Возвращает отметку для «Отменить». */
 export async function deleteDeck(db: SparkyDb, id: Id, now = Date.now()): Promise<number> {
-  await db.transaction('rw', db.decks, db.cards, async () => {
+  return db.transaction('rw', db.decks, db.cards, async () => {
+    const deck = await db.decks.get(id)
+    if (!deck) throw new Error('Колода не найдена')
+    // Повторное нажатие должно вернуть ту же отметку и восстановить те же слова.
+    if (deck.deletedAt !== undefined) return deck.deletedAt
     await db.decks.update(id, { deletedAt: now })
     await db.cards
       .where('deckId')
       .equals(id)
       .filter((c) => c.deletedAt === undefined)
       .modify({ deletedAt: now })
+    return now
   })
-  return now
 }
 
 export async function restoreDeck(db: SparkyDb, id: Id, deletedAt: number): Promise<void> {

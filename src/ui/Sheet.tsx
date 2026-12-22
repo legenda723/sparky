@@ -3,6 +3,7 @@ import { SheetFrame } from './SheetFrame'
 
 interface SheetProps {
   open: boolean
+  locked?: boolean
   onClose: () => void
   title: string
   text?: ReactNode
@@ -11,10 +12,11 @@ interface SheetProps {
 }
 
 /** Окно подтверждения / нижний лист (DESIGN.md): выезжает снизу, под ним затемнение; закрывается касанием мимо или свайпом вниз. */
-export function Sheet({ open, onClose, title, text, children }: SheetProps) {
+export function Sheet({ open, locked, onClose, title, text, children }: SheetProps) {
   return (
     <SheetFrame
       open={open}
+      locked={locked}
       label={title}
       onClose={onClose}
       closeOnOverlay

@@ -47,14 +47,6 @@ export function PairsTask({ words, settings, audio, onDone }: PairsTaskProps) {
     return () => clearTimeout(t)
   }, [flash])
 
-  useEffect(() => {
-    if (!done) return
-    const ms = performance.now() - startedAt.current
-    setElapsed(ms)
-    const t = setTimeout(() => onDone(ms), 350)
-    return () => clearTimeout(t)
-  }, [done])
-
   const tap = (p: Pick) => {
     if (done || matched.has(p.id)) return
     // Английская плитка озвучивается по касанию (DESIGN.md → «Задание «Пары»»).
@@ -71,7 +63,11 @@ export function PairsTask({ words, settings, audio, onDone }: PairsTaskProps) {
     if (picked.id === p.id) {
       setFlash({ ids: [picked, p], ok: true })
       setMatched(new Set(matched).add(p.id))
-      feedback('correct')
+      if (matched.size + 1 === words.length) {
+        const ms = performance.now() - startedAt.current
+        setElapsed(ms)
+        onDone(ms)
+      } else feedback('correct')
     } else {
       setFlash({ ids: [picked, p], ok: false })
       feedback('wrong')
