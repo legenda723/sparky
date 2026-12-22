@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { State } from 'ts-fsrs'
 import { navigate, parseLessonTarget } from '../app/routes'
-import { setUpdateBlocked } from '../app/updates'
 import { db } from '../db/db'
 import { feedback } from '../feedback/feedback'
 import { saveLessonStep } from '../db/lessonStep'
@@ -152,14 +151,7 @@ export function useLesson(): LessonApi {
     return !write.busy.current && s === state && !c && task !== undefined && kinds.includes(task.kind) && task.cardId === cardId
   }
 
-  // Во время урока обновление приложения ждёт (SPEC 8.3).
-  useEffect(() => {
-    setUpdateBlocked(true)
-    return () => {
-      setUpdateBlocked(false)
-      stopSpeech()
-    }
-  }, [])
+  useEffect(() => () => stopSpeech(), [])
 
   useEffect(() => {
     let alive = true

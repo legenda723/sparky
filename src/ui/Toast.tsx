@@ -1,11 +1,12 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { holdUpdates, useUpdateBlock } from '../app/updates'
 import { feedback } from '../feedback/feedback'
 
 export interface ToastOptions {
   message: string
   /** Если задано — кнопка «Отменить», тост держится 5 с */
-  onUndo?: () => void
+  onUndo?: () => void | Promise<void>
   /** Своя кнопка вместо «Отменить» (например, «Обновить») */
   action?: { label: string; onClick: () => void }
   /** Сколько держать, мс (по умолчанию 2,5 с, с кнопкой — 5 с) */
@@ -25,6 +26,8 @@ export function useToast() {
 /** Тост сверху под safe-area (DESIGN.md → «Тост»): 2,5 с, с «Отменить» — 5 с. Можно смахнуть вверх. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastItem | null>(null)
+  // Приглашение обновиться не должно отнимать пять секунд на отмену удаления.
+  useUpdateBlock(!!toast?.onUndo)
   const nextId = useRef(1)
   // Пока палец на тосте, он не исчезает сам.
   const touching = useRef(false)
@@ -82,7 +85,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                       onClick={() => {
                         feedback('tap')
                         if (toast.action) toast.action.onClick()
-                        else toast.onUndo?.()
+                        else if (toast.onUndo) {
+                          const release = holdUpdates()
+                          void Promise.resolve(toast.onUndo())
+                            .catch(() => show({ message: 'Не удалось отменить удаление' }))
+                            .finally(release)
+                        }
                         setToast(null)
                       }}
                       className="h-11 rounded-card px-3 text-small font-extrabold tracking-[0.04em] text-info-ink uppercase active:bg-surface"

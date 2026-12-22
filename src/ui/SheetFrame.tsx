@@ -1,5 +1,6 @@
 import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
+import { useUpdateBlock } from '../app/updates'
 import { useDrawer } from './motion/useDrawer'
 
 export interface SheetHandle {
@@ -37,6 +38,7 @@ export function SheetFrame(props: SheetFrameProps) {
 }
 
 function Panel({ open, label, onClose, closeOnOverlay, locked, layer, className, children, ref, onGone }: SheetFrameProps & { onGone: () => void }) {
+  useUpdateBlock()
   const { scrollerRef, dimRef, scrollerProps, dismiss } = useDrawer({ open, axis: 'y', onClose, onGone })
   useImperativeHandle(ref, () => ({ dismiss }), [dismiss])
   // Пока уезжает, показываем то, что было в момент закрытия (родитель мог уже сменить данные).

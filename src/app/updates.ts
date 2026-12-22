@@ -1,3 +1,6 @@
+import { useLayoutEffect } from 'react'
+import { parseRoute } from './routes'
+
 // Когда включать новую версию приложения (SPEC 8.3): при открытии — сразу, во время работы — по кнопке, посреди урока — никогда.
 
 /** Сколько после открытия новая версия включается сама, без вопроса. */
@@ -13,17 +16,30 @@ export function decideUpdate(sinceOpenMs: number, busy: boolean): UpdateDecision
   return sinceOpenMs < AUTO_APPLY_MS ? 'apply' : 'prompt'
 }
 
-// «Занято» — идёт урок (этап 4 будет ставить флаг). Пока занято, обновление ждёт.
-let busy = false
+// Урок, редактор и подтверждение могут перекрываться. Каждый снимает только свою блокировку.
+const holds = new Set<symbol>()
 const listeners = new Set<() => void>()
 
-export function setUpdateBlocked(value: boolean): void {
-  busy = value
+export function holdUpdates() {
+  const id = Symbol()
+  holds.add(id)
   listeners.forEach((l) => l())
+  return () => {
+    if (holds.delete(id)) listeners.forEach((l) => l())
+  }
+}
+
+export function useUpdateBlock(active = true) {
+  useLayoutEffect(() => active ? holdUpdates() : undefined, [active])
 }
 
 export function isUpdateBlocked(): boolean {
-  return busy
+  return holds.size > 0
+}
+
+/** Сверяем адрес прямо перед действием, включая время загрузки экрана урока. */
+export function canApplyUpdate(hash: string): boolean {
+  return !isUpdateBlocked() && parseRoute(hash) !== 'lesson'
 }
 
 export function subscribeUpdateBlocked(listener: () => void): () => void {

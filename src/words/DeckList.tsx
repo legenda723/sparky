@@ -1,6 +1,7 @@
 import { ArrowUpDown, Plus } from 'lucide-react'
 import { Reorder } from 'motion/react'
 import { useState } from 'react'
+import { useUpdateBlock } from '../app/updates'
 import { navigateSub } from '../app/routes'
 import { db } from '../db/db'
 import { listDecks, reorderDecks, restoreDeck } from '../db/decks'
@@ -24,6 +25,7 @@ export function DeckList() {
   const [order, setOrder] = useState<string[] | null>(null)
   const toast = useToast()
 
+  useUpdateBlock(order !== null)
   if (!decks) return <Screen title="Слова">{null}</Screen>
 
   const first = decks.length === 0
@@ -90,6 +92,6 @@ export function useDeckDeletedToast() {
   return (title: string, id: string, stamp: number) =>
     toast({
       message: `Колода «${title}» удалена`,
-      onUndo: () => void restoreDeck(db, id, stamp),
+      onUndo: () => restoreDeck(db, id, stamp),
     })
 }

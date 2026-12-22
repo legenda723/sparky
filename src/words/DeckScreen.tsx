@@ -87,7 +87,7 @@ export function DeckScreen({ deckId }: { deckId: Id }) {
   const removeCard = async (card: Card) => {
     await deleteCard(db, card.id)
     setEditing(null)
-    toast({ message: `«${card.front}» удалено`, onUndo: () => void restoreCard(db, card.id) })
+    toast({ message: `«${card.front}» удалено`, onUndo: () => restoreCard(db, card.id) })
   }
 
   return (

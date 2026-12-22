@@ -97,6 +97,8 @@ async function run(d: Drawer, target: 'open' | 'closed', spring: Spring): Promis
 
   return Promise.all(anims.map((a) => a.finished)).then(
     () => {
+      // При уходе с экрана во время обновления шторки уже может не быть в документе.
+      if (!d.scroller.isConnected) return false
       // Конечное положение — в стиль, анимацию убираем (иначе она держит шторку).
       for (const a of anims) {
         a.commitStyles()
