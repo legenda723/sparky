@@ -34,7 +34,7 @@ export async function createDeck(db: SparkyDb, input: DeckInput, now = Date.now(
 export async function updateDeck(db: SparkyDb, id: Id, patch: Partial<DeckInput>): Promise<void> {
   const clean = { ...patch }
   if (clean.title !== undefined) clean.title = clean.title.trim()
-  await db.decks.update(id, clean)
+  if (!(await db.decks.update(id, clean))) throw new Error('Колода не найдена')
 }
 
 /** Новый порядок колод — по списку id сверху вниз. */

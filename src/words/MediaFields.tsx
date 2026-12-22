@@ -24,32 +24,35 @@ function Label({ children }: { children: string }) {
 }
 
 /** Фото карточки (DESIGN.md → «Фото карточки»): галерея/камера, вставка из буфера, замена, «Убрать». */
-export function ImageField({ blob, pending, onChange }: FieldProps) {
+export function ImageField({ blob, pending, onChange, onProcessing }: FieldProps & { onProcessing: (busy: boolean) => void }) {
   const input = useRef<HTMLInputElement>(null)
   const url = useBlobUrl(blob)
   const [busy, setBusy] = useState(false)
   const toast = useToast()
 
-  const take = async (file: Blob | null) => {
-    if (!file) {
-      toast({ message: 'В буфере нет картинки' })
-      return
-    }
-    setBusy(true)
-    try {
-      onChange(await compressImage(file))
-    } catch {
-      toast({ message: 'Не получилось открыть картинку' })
-    } finally {
-      setBusy(false)
-    }
-  }
+  const request = useRef(0)
+  useEffect(() => () => { request.current++ }, [])
 
-  const paste = async () => {
+  const take = async (file?: Blob) => {
+    const id = ++request.current
+    setBusy(true)
+    onProcessing(true)
     try {
-      await take(await readClipboardImage())
+      const blob = file ?? await readClipboardImage()
+      if (id !== request.current) return
+      if (!blob) {
+        toast({ message: 'В буфере нет картинки' })
+        return
+      }
+      const photo = await compressImage(blob)
+      if (id === request.current) onChange(photo)
     } catch {
-      toast({ message: 'Не получилось вставить картинку' })
+      if (id === request.current) toast({ message: file ? 'Не получилось открыть картинку' : 'Не получилось вставить картинку' })
+    } finally {
+      if (id === request.current) {
+        setBusy(false)
+        onProcessing(false)
+      }
     }
   }
 
@@ -74,8 +77,8 @@ export function ImageField({ blob, pending, onChange }: FieldProps) {
             {url && <FadeImg key={url} src={url} />}
           </div>
           <div className="mt-1 flex justify-center gap-2">
-            <TextButton onClick={() => input.current?.click()}>Заменить</TextButton>
-            <TextButton danger onClick={() => onChange(null)}>
+            <TextButton disabled={busy} onClick={() => input.current?.click()}>Заменить</TextButton>
+            <TextButton disabled={busy} danger onClick={() => onChange(null)}>
               Убрать
             </TextButton>
           </div>
@@ -85,7 +88,7 @@ export function ImageField({ blob, pending, onChange }: FieldProps) {
           <Button variant="secondary" disabled={busy} icon={<ImagePlus size={22} />} onClick={() => input.current?.click()}>
             Фото
           </Button>
-          <Button variant="secondary" disabled={busy} icon={<ClipboardPaste size={22} />} onClick={() => void paste()}>
+          <Button variant="secondary" disabled={busy} icon={<ClipboardPaste size={22} />} onClick={() => void take()}>
             Вставить
           </Button>
         </div>
@@ -98,7 +101,7 @@ export function ImageField({ blob, pending, onChange }: FieldProps) {
 export function AudioField({ blob, pending, onChange, onRecordingChange }: FieldProps & { onRecordingChange?: (recording: boolean) => void }) {
   const { state, elapsed, start, stop } = useRecorder((rec) => onChange(rec))
   // Пока идёт запись, «Готово» неактивна — иначе запись потерялась бы.
-  useEffect(() => onRecordingChange?.(state === 'recording'), [state, onRecordingChange])
+  useEffect(() => onRecordingChange?.(state === 'recording' || state === 'starting'), [state, onRecordingChange])
   const url = useBlobUrl(blob)
   const reduce = useReducedMotion()
   const recording = state === 'recording'

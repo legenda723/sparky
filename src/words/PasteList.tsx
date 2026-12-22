@@ -1,12 +1,12 @@
 import { ClipboardPaste } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { addCards } from '../db/cards'
 import { db } from '../db/db'
 import type { Card, Id } from '../db/types'
 import { plural } from '../srs/status'
 import { Button } from '../ui/Button'
 import { FormSheet } from '../ui/FormSheet'
-import type { SheetHandle } from '../ui/SheetFrame'
+import { useEditorSave } from './useEditorSave'
 import { ListRow } from '../ui/ListRow'
 import { Switch } from '../ui/Switch'
 import { TextButton } from '../ui/TextButton'
@@ -25,19 +25,20 @@ const HINT = 'apple - яблоко\nrun | бежать | [rʌn] | I run every da
 /** «Вставить списком» (SPEC 7.3): строка — карточка, предпросмотр, дубли подсвечены. */
 export function PasteList({ open, deckId, existing, onClose }: PasteListProps) {
   const [input, setInput] = useState('')
+  const pasteId = useRef(0)
+  const [pasting, setPasting] = useState(false)
   const [withDups, setWithDups] = useState(false)
-  const [saving, setSaving] = useState(false)
   const toast = useToast()
-  const sheet = useRef<SheetHandle>(null)
+  const { sheet, saving, failed, submit } = useEditorSave(open)
 
   // Каждое открытие — с чистого листа, уже в первом кадре окна.
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
+    setPasting(false)
     if (open) {
       setInput('')
       setWithDups(false)
-      setSaving(false)
     }
   }
 
@@ -47,32 +48,41 @@ export function PasteList({ open, deckId, existing, onClose }: PasteListProps) {
   const n = toAdd.length
   const label = n ? `Добавить ${n} ${plural(n, 'слово', 'слова', 'слов')}` : 'Добавить'
 
-  const save = async () => {
-    // Двойное касание (или обе кнопки «Добавить») не должно добавить список дважды.
-    if (!n || saving) return
-    setSaving(true)
-    await addCards(db, deckId, toAdd.map((c) => c.text))
-    void sheet.current?.dismiss()
-    toast({ message: `Добавлено: ${n} ${plural(n, 'слово', 'слова', 'слов')}` })
+  const disabled = !n || saving || pasting
+  const save = () => {
+    if (disabled) return
+    void submit(
+      () => addCards(db, deckId, toAdd.map((c) => c.text)),
+      () => toast({ message: `Добавлено: ${n} ${plural(n, 'слово', 'слова', 'слов')}` }),
+    )
   }
 
+  useLayoutEffect(() => {
+    if (!open) pasteId.current++
+  }, [open])
+
   const pasteFromClipboard = async () => {
+    const id = ++pasteId.current
+    setPasting(true)
     try {
       const text = await navigator.clipboard.readText()
+      if (id !== pasteId.current) return
       if (text) setInput((v) => (v.trim() ? `${v.replace(/\s*$/, '')}\n${text}` : text))
     } catch {
-      toast({ message: 'Не получилось — вставь в поле долгим нажатием' })
+      if (id === pasteId.current) toast({ message: 'Не получилось — вставь в поле долгим нажатием' })
+    } finally {
+      if (id === pasteId.current) setPasting(false)
     }
   }
 
   return (
-    <FormSheet ref={sheet} open={open} title="Вставить списком" onCancel={onClose} onDone={() => void save()} doneLabel="Добавить" doneDisabled={!n || saving}>
+    <FormSheet ref={sheet} saving={saving} failed={failed} open={open} title="Вставить списком" onCancel={onClose} onDone={save} doneLabel="Добавить" doneDisabled={disabled}>
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between">
           <label htmlFor="paste-list" className="text-small font-bold text-muted">
             По строке на слово
           </label>
-          <TextButton onClick={() => void pasteFromClipboard()} className="-mr-3 flex items-center gap-1.5">
+          <TextButton disabled={pasting} onClick={() => void pasteFromClipboard()} className="-mr-3 flex items-center gap-1.5">
             <ClipboardPaste size={18} /> Вставить
           </TextButton>
         </div>
@@ -134,7 +144,7 @@ export function PasteList({ open, deckId, existing, onClose }: PasteListProps) {
         </section>
       )}
 
-      <Button block disabled={!n || saving} onClick={() => void save()}>
+      <Button block disabled={disabled} onClick={() => void save()}>
         {label}
       </Button>
     </FormSheet>

@@ -27,7 +27,7 @@ export interface Recording {
   durationMs: number
 }
 
-export type RecorderState = 'idle' | 'recording' | 'denied' | 'unsupported'
+export type RecorderState = 'starting' | 'idle' | 'recording' | 'denied' | 'unsupported'
 
 export function useRecorder(onDone: (rec: Recording) => void) {
   const [state, setState] = useState<RecorderState>(() =>
@@ -55,6 +55,7 @@ export function useRecorder(onDone: (rec: Recording) => void) {
     // Двойное касание, пока iPhone спрашивает доступ к микрофону, — вторую запись не начинаем.
     if (starting.current || recorder.current) return
     starting.current = true
+    setState('starting')
     let stream: MediaStream
     try {
       setSession('play-and-record')
@@ -92,6 +93,7 @@ export function useRecorder(onDone: (rec: Recording) => void) {
     rec.onstop = () => {
       release()
       recorder.current = null
+      if (!mounted.current) return
       setState('idle')
       const mime = rec.mimeType || mimeType || 'audio/mp4'
       const blob = new Blob(chunks, { type: mime })
@@ -99,7 +101,14 @@ export function useRecorder(onDone: (rec: Recording) => void) {
       if (blob.size > 0) doneRef.current({ kind: 'audio', blob, mime, durationMs })
     }
     recorder.current = rec
-    rec.start()
+    try {
+      rec.start()
+    } catch {
+      recorder.current = null
+      release()
+      setState('unsupported')
+      return
+    }
     setElapsed(0)
     setState('recording')
     timers.current.push(

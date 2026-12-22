@@ -14,6 +14,7 @@ export interface SheetFrameProps {
   onClose: () => void
   /** Закрывать касанием затемнения */
   closeOnOverlay?: boolean
+  locked?: boolean
   /** Слой: окно подтверждения выше полноэкранного листа */
   layer: 'z-30' | 'z-40'
   className: string
@@ -35,7 +36,7 @@ export function SheetFrame(props: SheetFrameProps) {
   return createPortal(<Panel {...props} onGone={() => setMounted(false)} />, document.body)
 }
 
-function Panel({ open, label, onClose, closeOnOverlay, layer, className, children, ref, onGone }: SheetFrameProps & { onGone: () => void }) {
+function Panel({ open, label, onClose, closeOnOverlay, locked, layer, className, children, ref, onGone }: SheetFrameProps & { onGone: () => void }) {
   const { scrollerRef, dimRef, scrollerProps, dismiss } = useDrawer({ open, axis: 'y', onClose, onGone })
   useImperativeHandle(ref, () => ({ dismiss }), [dismiss])
   // Пока уезжает, показываем то, что было в момент закрытия (родитель мог уже сменить данные).
@@ -45,7 +46,7 @@ function Panel({ open, label, onClose, closeOnOverlay, layer, className, childre
   return (
     <div className={`fixed inset-0 ${layer} overflow-hidden`}>
       <div ref={dimRef} className="pointer-events-none absolute inset-0 bg-overlay" />
-      <div ref={scrollerRef} {...scrollerProps} className="absolute inset-0 snap-y snap-mandatory overflow-y-scroll overscroll-y-none no-scrollbar">
+      <div inert={locked} ref={scrollerRef} {...scrollerProps} className="absolute inset-0 snap-y snap-mandatory overflow-y-scroll overscroll-y-none no-scrollbar">
         <div className="h-full snap-start" onClick={closeOnOverlay ? () => void dismiss() : undefined} />
         <div role="dialog" aria-modal="true" aria-label={label} className={`relative snap-end rounded-t-panel bg-bg ${className}`}>
           {shown.current}

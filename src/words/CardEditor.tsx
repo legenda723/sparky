@@ -1,12 +1,12 @@
 import { Snowflake, Trash2 } from 'lucide-react'
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useState, type KeyboardEvent } from 'react'
 import { addCard, updateCard, type CardText, type MediaInput } from '../db/cards'
 import { db } from '../db/db'
 import type { Card, Id } from '../db/types'
 import { cardStatus, inHuman, recallChance } from '../srs/status'
 import { Button } from '../ui/Button'
 import { FormSheet } from '../ui/FormSheet'
-import type { SheetHandle } from '../ui/SheetFrame'
+import { useEditorSave } from './useEditorSave'
 import { ListRow } from '../ui/ListRow'
 import { Switch } from '../ui/Switch'
 import { TextField } from '../ui/TextField'
@@ -47,9 +47,9 @@ const DONE = {
 export function CardEditor({ open, deckId, card, existing, onClose, onAdded, onDelete, onSuspend }: CardEditorProps) {
   const [text, setText] = useState(EMPTY)
   const [media, setMedia] = useState<{ image?: MediaInput; audio?: MediaInput }>({})
-  const [saving, setSaving] = useState(false)
+  const [processing, setProcessing] = useState(false)
   const [recording, setRecording] = useState(false)
-  const sheet = useRef<SheetHandle>(null)
+  const { sheet, saving, failed, submit } = useEditorSave(open)
 
   // Каждое открытие — с актуальными значениями, уже в первом кадре (не после него, иначе
   // окно выезжает пустым и поля «вспыхивают»). Пока лист открыт, правки снаружи не сбивают ввод.
@@ -59,7 +59,8 @@ export function CardEditor({ open, deckId, card, existing, onClose, onAdded, onD
     if (open) {
       setText({ ...EMPTY, ...(card ? pick(card) : {}) })
       setMedia({})
-      setSaving(false)
+      setProcessing(false)
+      setRecording(false)
     }
   }
 
@@ -73,23 +74,15 @@ export function CardEditor({ open, deckId, card, existing, onClose, onAdded, onD
   const dup =
     text.front.trim() !== '' && existing.some((c) => c.id !== card?.id && normalizeWord(c.front) === normalizeWord(text.front))
 
-  const save = async () => {
-    // Двойное касание не должно добавить слово дважды.
-    if (!valid || saving) return
-    setSaving(true)
-    // Сохранили — лист уезжает сам и потом закрывается (без паузы перед уходом).
-    if (card) {
-      await updateCard(db, card.id, text, media)
-      void sheet.current?.dismiss()
-    } else {
-      const added = await addCard(db, deckId, text, media)
-      void sheet.current?.dismiss()
-      onAdded?.(added)
-    }
+  const disabled = !valid || saving || recording || processing
+  const save = () => {
+    if (disabled) return
+    if (card) void submit(() => updateCard(db, card.id, text, media))
+    else void submit(() => addCard(db, deckId, text, media), onAdded)
   }
 
   return (
-    <FormSheet ref={sheet} open={open} title={card ? 'Слово' : 'Новое слово'} onCancel={onClose} onDone={() => void save()} doneDisabled={!valid || saving || recording}>
+    <FormSheet ref={sheet} saving={saving} failed={failed} open={open} title={card ? 'Слово' : 'Новое слово'} onCancel={onClose} onDone={save} doneDisabled={disabled}>
       {card && <CardInfo card={card} />}
       <TextField
         label="Английский"
@@ -103,6 +96,7 @@ export function CardEditor({ open, deckId, card, existing, onClose, onAdded, onD
       <TextField label="Перевод" placeholder="яблоко" value={text.back} onChange={set('back')} {...DONE} />
       <TextField label="Транскрипция (необязательно)" placeholder="[ˈæp.əl]" value={text.transcription} onChange={set('transcription')} {...EN} {...DONE} />
       <ImageField
+        onProcessing={setProcessing}
         blob={shown(media.image, savedImage)}
         pending={media.image === undefined && !!card?.imageId && !savedImage}
         onChange={(image) => setMedia((m) => ({ ...m, image }))} />

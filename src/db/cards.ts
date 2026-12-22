@@ -99,7 +99,7 @@ export async function updateCard(
 ): Promise<void> {
   await db.transaction('rw', db.cards, db.media, async () => {
     const card = await db.cards.get(id)
-    if (!card) return
+    if (!card) throw new Error('Слово не найдено')
     const next: Card = { ...card, updatedAt: now }
     for (const key of OPTIONAL) delete next[key]
     Object.assign(next, cleanText(text))
