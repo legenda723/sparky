@@ -1,7 +1,7 @@
 import { State } from 'ts-fsrs'
 import { describe, expect, it } from 'vitest'
-import { buildPath, type PathCard, type PathDeck } from './path'
-import { deepInFog, KEEP_BEFORE, pathAnchorKey, pathView } from './pathView'
+import { buildPath, reviewKey, type PathCard, type PathDeck } from './path'
+import { deepInFog, itemId, KEEP_BEFORE, pathAnchorKey, pathView, selectedItem } from './pathView'
 
 const deck = (id: string, order: number): PathDeck => ({ id, order, archived: false })
 
@@ -102,6 +102,21 @@ describe('что видно на пути', () => {
 })
 
 describe('касания под туманом', () => {
+  it('повторение в конце пути не подменяет три доступных будущих урока', () => {
+    const model = buildPath([deck('a', 0)], words('a', 'k'.repeat(55)))
+    const view = pathView(model, false)
+    const review = reviewKey(model, 1)
+    expect(selectedItem(view, 'ghost:+')?.key).toBe(review)
+    const deep = deepInFog(view)
+    const future = view.entries.filter(({ item }) => item.kind === 'future' && !deep.has(item.key))
+    expect(future).toHaveLength(3)
+    for (const { item } of future) {
+      const found = selectedItem(view, itemId(item))
+      expect(found).toBe(item)
+      expect(found?.key).not.toBe(review)
+    }
+  })
+
   it('первое место под туманом (лёгкая дымка) нажимается, глубже — нет', () => {
     const v = pathView(buildPath([deck('a', 0)], words('a', 'n'.repeat(30))), false)
     expect([...deepInFog(v)]).toEqual(['n:4'])

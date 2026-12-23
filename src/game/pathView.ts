@@ -33,6 +33,14 @@ export interface PathView {
   futureTail: boolean
 }
 
+export const itemId = (item: PathItem) => `${item.kind}:${item.key}`
+
+/** Будущие уроки есть только в видимом окне. У каждого свой ключ даже тогда,
+ * когда место следующего урока занято повторением. */
+export function selectedItem(view: PathView, id: string): PathItem | undefined {
+  return view.entries.find(({ item }) => itemId(item) === id)?.item
+}
+
 /** У места следующего урока всегда один ключ «+», но при возврате колоды
  * оно переезжает. Номер на всей змейке, в отличие от ряда в окне, не меняется
  * при «Показать ещё» — тогда оставляем прокрутку там, где её поставил владелец. */

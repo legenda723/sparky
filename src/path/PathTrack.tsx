@@ -1,7 +1,7 @@
 // Дорожка пути (DESIGN.md → «Дорожка пути»): одна змейка, места по волне, маскот и искорки по бокам.
 import type { DeckColor } from '../db/types'
 import type { PathItem } from '../game/path'
-import { FUTURES_CLEAR, type ViewEntry } from '../game/pathView'
+import { FUTURES_CLEAR, itemId, type ViewEntry } from '../game/pathView'
 import { Mascot } from '../ui/Mascot'
 import { PathNodeButton } from './PathNodeButton'
 
@@ -30,9 +30,6 @@ export const ROW = 90
  */
 const LOCKED_SCALE = 72 / 70
 const NEXT_SCALE = 73 / 70
-
-export const itemId = (item: PathItem) => `${item.kind}:${item.key}`
-
 
 /**
  * Искорки — по одной (просьба владельца: парами смотрелось «не оч»), в пустых местах у змейки, на 8 мест волны

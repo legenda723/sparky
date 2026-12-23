@@ -5,15 +5,15 @@ import { navigate, openLesson, type LessonTarget } from '../app/routes'
 import { db } from '../db/db'
 import { useCachedLiveQuery } from '../db/liveCache'
 import { ensureQuests, moreNewWords, settleDay } from '../db/game'
-import { loadPath, PATH_KEY, type PathData } from '../db/path'
+import { loadPath, PATH_KEY } from '../db/path'
 import { reviewKey, type PathItem, type PathNode } from '../game/path'
-import { deepInFog, pathAnchorKey, pathView } from '../game/pathView'
+import { deepInFog, itemId, pathAnchorKey, pathView, selectedItem } from '../game/pathView'
 import { unlockSpeech } from '../media/speech'
 import { Fog } from '../path/Fog'
 import { GhostInfo, NodeInfo, ReviewInfo, TrainingInfo } from '../path/NodeInfo'
 import { TrainingBanner } from '../path/TrainingBanner'
 import { StreakChip, StreakInfo } from '../path/PathBar'
-import { itemId, PathTrack, ROW } from '../path/PathTrack'
+import { PathTrack, ROW } from '../path/PathTrack'
 import { pathScrollSize } from '../path/pathScroll'
 import { now } from '../srs/clock'
 import { dayKey } from '../srs/day'
@@ -75,13 +75,6 @@ function startLesson(target: LessonTarget) {
   unlockSpeech()
   openLesson(target)
 }
-
-function findItem(data: PathData, id: string): PathItem | null {
-  return data.path.items.find((x) => itemId(x) === id) ?? null
-}
-
-/** Касание будущего урока — та же подсказка, что у места следующего урока («добавь слова»). */
-const GHOST_ID = 'ghost:+'
 
 export function PathScreen() {
   const tick = useMinuteTick()
@@ -166,23 +159,14 @@ export function PathScreen() {
     else refs.current.delete(id)
   }
 
-  /** anchorId — над чем открыть всплывашку, если не над самим местом (будущий урок показывает подсказку «+»). */
-  const show = (s: Selected, anchorId = s.id) => {
-    anchor.current = refs.current.get(anchorId) ?? null
+  const show = (s: Selected) => {
+    anchor.current = refs.current.get(s.id) ?? null
     setSelected(s)
   }
 
-  const select = (item: PathItem) => {
-    const id = itemId(item)
-    if (item.kind === 'future') {
-      // Будущий урок — как место следующего урока: «добавь слова».
-      show({ id: GHOST_ID }, id)
-      return
-    }
-    show({ id })
-  }
+  const select = (item: PathItem) => show({ id: itemId(item) })
 
-  const found = data && selected ? findItem(data, selected.id) : null
+  const found = view && selected ? selectedItem(view, selected.id) : undefined
   const nodeCount = data ? data.path.items.filter((x) => x.kind === 'node').length : 0
   const barOpen = selected?.id === STREAK_ID || selected?.id === TRAINING_ID ? selected.id : null
   const close = () => setSelected(null)
@@ -292,7 +276,7 @@ export function PathScreen() {
               startLesson({ kind: 'review' })
             }}
           />
-        ) : found && found.kind === 'ghost' ? (
+        ) : found?.kind === 'ghost' || found?.kind === 'future' ? (
           <GhostInfo
             onAdd={() => {
               close()
