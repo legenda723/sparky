@@ -7,7 +7,7 @@ import { useCachedLiveQuery } from '../db/liveCache'
 import { ensureQuests, moreNewWords, settleDay } from '../db/game'
 import { loadPath, PATH_KEY, type PathData } from '../db/path'
 import { reviewKey, type PathItem, type PathNode } from '../game/path'
-import { deepInFog, FUTURES_CLEAR, pathView } from '../game/pathView'
+import { deepInFog, pathView } from '../game/pathView'
 import { unlockSpeech } from '../media/speech'
 import { Fog } from '../path/Fog'
 import { GhostInfo, NodeInfo, ReviewInfo, TrainingInfo } from '../path/NodeInfo'
@@ -25,13 +25,6 @@ import { useToast } from '../ui/Toast'
 
 /** Сплошной дым ниже последнего места: до него можно долистать, дальше — только «резинка». */
 const FOG_TAIL = 120
-/** Туман начинается ниже первого скрытого места на столько px (просьба владельца: «опусти ниже»). */
-const FOG_DROP = 140
-/**
- * Путь кончается будущими уроками — туман опущен под FUTURES_CLEAR из них (над хвостом: зазор 24 + FOG_DROP
- * за ещё одним местом): там же, где он стоял, пока в конце раздела был сундук-цель.
- */
-const FOG_FUTURE_DROP = 24 + FOG_DROP + (FUTURES_CLEAR - 1) * ROW
 
 type Selected = { id: string }
 
@@ -99,7 +92,7 @@ export function PathScreen() {
   const reduce = useReducedMotion() ?? false
   const toast = useToast()
   const scrollRef = useRef<HTMLDivElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
   const refs = useRef(new Map<string, HTMLElement>())
   const anchor = useRef<HTMLElement | null>(null)
   const [selected, setSelected] = useState<Selected | null>(null)
@@ -109,26 +102,13 @@ export function PathScreen() {
   // Под туманом: место в лёгкой дымке нажимается, глубже — нет.
   const deep = useMemo(() => (view ? deepInFog(view) : new Set<string>()), [view])
 
-  // Туман: плотный дым начинается у первого места под туманом (или сразу под последним видимым).
-  // Путь открылся дальше → край плавно отступает вниз (Fog).
-  const tailRef = useRef<HTMLDivElement>(null)
-  // Всё пройдено, путь кончается будущими уроками — место под туман уже занято ими, отдельный хвост не нужен.
+  // Край и густота дыма привязаны к последнему ряду, какой бы длины ни был путь.
   const futureTail = view?.futureTail ?? false
-  const [fogTop, setFogTop] = useState<number | null>(null)
-  // Где дым густеет: у последнего места под туманом (просьба владельца).
-  const [fogThick, setFogThick] = useState<number | null>(null)
+  const [lastRow, setLastRow] = useState<number | null>(null)
   useLayoutEffect(() => {
-    const list = listRef.current
-    if (!list || !view?.fog) return
-    const start = list.querySelector('[data-fog-start]') ?? tailRef.current
-    if (!start) return
-    const listTop = list.getBoundingClientRect().top
-    const top = start.getBoundingClientRect().top - listTop
-    // Всё пройдено: будущие уроки стоят на обычном шаге сразу за последним местом, а туман — на прежнем месте.
-    const drop = futureTail ? FOG_FUTURE_DROP : FOG_DROP
-    setFogTop(Math.round(top + drop))
-    const last = [...list.querySelectorAll('[data-fogged]')].at(-1)
-    setFogThick(last ? Math.round(last.getBoundingClientRect().top - listTop) : null)
+    const track = trackRef.current
+    // Размеры до анимации входа экрана, иначе край съезжает на несколько пикселей.
+    if (track && view?.fog) setLastRow(track.offsetTop + track.offsetHeight - ROW)
   }, [view])
 
   // Плавно к текущему узлу: при открытии и когда текущий сменился (вернулись из урока — память показала прошлый).
@@ -208,7 +188,7 @@ export function PathScreen() {
           </EmptyState>
         )}
         {data && view && view.entries.length > 0 && (
-          <div ref={listRef} className="relative flex flex-1 flex-col">
+          <div className="relative flex flex-1 flex-col">
             {/* Одна змейка без разделов: колоды — только папки во вкладке «Слова» (решение владельца 2026-10-27).
                 Наверху — плашка «ТРЕНИРОВКА» на месте прежней плашки раздела, прилипает к верху так же.
                 Обёртка без фона: фон-прямоугольник был виден поверх тумана как «вырезанная» рамка (владелец 2026-10-28). */}
@@ -222,7 +202,7 @@ export function PathScreen() {
                 </TextButton>
               </div>
             )}
-            <div className="mt-4">
+            <div ref={trackRef} className="mt-4">
               <PathTrack
                 entries={view.entries}
                 color="green"
@@ -236,8 +216,8 @@ export function PathScreen() {
             </div>
             {/* Место под сплошной дым: долистать до него можно, дальше — только «резинка».
                 Отступ 24 сверху — как был между последним разделом и хвостом: конец прокрутки как в 0efb2d7. */}
-            {view.fog && !futureTail && <div ref={tailRef} aria-hidden className="mt-6 shrink-0" style={{ height: FOG_TAIL }} />}
-            {view.fog && fogTop !== null && <Fog top={fogTop} thickAt={fogThick} />}
+            {view.fog && !futureTail && <div aria-hidden className="mt-6 shrink-0" style={{ height: FOG_TAIL }} />}
+            {view.fog && lastRow !== null && <Fog lastRow={lastRow} futureTail={futureTail} />}
           </div>
         )}
         </div>

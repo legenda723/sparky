@@ -8,10 +8,10 @@
 // прямо над первой строкой сплошного дыма: край и сплошной дым продолжают друг друга.
 import sharp from 'sharp'
 import { mkdirSync } from 'node:fs'
+import { FOG_EDGE as EH, FOG_LAST_ROW, FOG_OVERLAP } from '../src/path/fogLayout.ts'
 
 const W = 512 // ширина плитки, px (= css px в приложении)
 const H = 512 // высота плитки сплошного дыма
-const EH = 256 // высота края
 const WH = 220 // высота слоя завитков
 const TALL = H + EH
 
@@ -102,8 +102,8 @@ function puffField(h, count, rMin, rMax, seed) {
  * в тёмной — серый (светлее фона, но приглушённый, чтобы не слепил ночью).
  */
 const THEMES = {
-  light: { deep: [150, 158, 170], mid: [196, 202, 211], top: [244, 246, 249] },
-  dark: { deep: [88, 94, 104], mid: [132, 139, 149], top: [190, 195, 202] },
+  light: { deep: [150, 158, 170], mid: [196, 202, 211], top: [244, 246, 249], wash: [211, 216, 223, 0.75] },
+  dark: { deep: [88, 94, 104], mid: [132, 139, 149], top: [190, 195, 202], wash: [95, 101, 111, 1] },
 }
 
 const field = puffField(TALL, 70, 44, 130, 11)
@@ -167,6 +167,47 @@ const EDGE = {
  */
 const veil = (theme, l, s) => clamp(0.5 + EDGE[theme].dense + l * 0.32 + s * 0.35)
 
+// Заранее соединяем три слоя дыма и заливку, которые раньше накладывались в SVG.
+// Непрозрачное основание в светлой теме — заливка поверх белого фона пути.
+function denseTile(theme, smokeTile) {
+  const wash = THEMES[theme].wash
+  const dense = new Uint8ClampedArray(W * H * 4)
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4
+      const shifted = (dx, dy) => (((y + H - dy) % H) * W + (x + W - dx) % W) * 4
+      const layers = [i, shifted(256, 200), shifted(128, 330)]
+      for (let c = 0; c < 3; c++) {
+        let value = lerp(255, wash[c], wash[3])
+        for (const j of layers) value = lerp(value, smokeTile[j + c], smokeTile[j + 3] / 255)
+        dense[i + c] = value
+      }
+      dense[i + 3] = 255
+    }
+  }
+  return dense
+}
+
+// Густота меняется вслед за клубами, без общей для всей ширины горизонтали.
+// Плавное начало и окончание перехода, даже там, где базовая вуаль почти прозрачна.
+function edgeTile(veilTile, dense, lastRow) {
+  const edge = new Uint8ClampedArray(W * (EH + FOG_OVERLAP) * 4)
+  for (let y = 0; y < EH; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4
+      const j = ((H - EH + y) * W + x) * 4
+      const offset = (edgeLine(x) - EH * 0.44) * 0.5 + smoke(x, y, 81) * 64
+      const k = smooth(-55, 55, y - lastRow - 23 - Math.max(-28, Math.min(28, offset)))
+      const alpha = lerp(veilTile[i + 3] / 255, 1, k)
+      if (alpha === 0) continue
+      for (let c = 0; c < 3; c++) edge[i + c] = lerp(veilTile[i + c], dense[j + c], k / alpha)
+      edge[i + 3] = alpha * 255
+    }
+  }
+  edge.set(dense.subarray(0, W * FOG_OVERLAP * 4), W * EH * 4)
+  return edge
+}
+
 for (const theme of Object.keys(THEMES)) {
   const body = new Uint8ClampedArray(W * H * 4)
   for (let y = 0; y < H; y++)
@@ -174,7 +215,8 @@ for (const theme of Object.keys(THEMES)) {
       const { l, s } = light(x, EH + y)
       body.set([...rgbOf(theme, l), Math.round(veil(theme, l, s) * 255)], (y * W + x) * 4)
     }
-  await save(`fog-body-${theme}.webp`, W, H, body, true)
+  const dense = denseTile(theme, body)
+  await save(`fog-body-${theme}.webp`, W, H, dense, true)
 
   // край: клубы выступают, разводы дыма делают его рваным; к верху тает полностью, ниже — плотно
   const edge = new Uint8ClampedArray(W * EH * 4)
@@ -189,7 +231,8 @@ for (const theme of Object.keys(THEMES)) {
       a *= veil(theme, l, s) // внизу край ровно переходит в вуаль сплошной части
       edge.set([...rgbOf(theme, l), Math.round(a * 255)], (r * W + x) * 4)
     }
-  await save(`fog-edge-${theme}.webp`, W, EH, edge, true)
+  await save(`fog-edge-${theme}.webp`, W, EH + FOG_OVERLAP, edgeTile(edge, dense, FOG_LAST_ROW.normal), true)
+  await save(`fog-future-${theme}.webp`, W, EH + FOG_OVERLAP, edgeTile(edge, dense, FOG_LAST_ROW.future), true)
 
   // завитки: редкие полупрозрачные струйки дыма над краем — второй слой, едет в другую сторону
   const wisp = new Uint8ClampedArray(W * WH * 4)
