@@ -115,7 +115,7 @@ for (let r = 0; r < BLEND; r++) {
   for (let x = 0; x < W; x++) field[(TALL - BLEND + r) * W + x] = lerp(field[(TALL - BLEND + r) * W + x], field[(EH - BLEND + r) * W + x], t)
 }
 
-/** Свет и плотность точки поля (yy — строка поля 0..TALL). */
+/** Освещение точки поля (yy — строка поля 0..TALL). */
 function light(x, yy) {
   // ниже последней строки — снова верх сплошного дыма (плитка повторяется), выше первой строки края — она сама
   const at = (xx, y) => field[(y >= TALL ? y - H : Math.max(0, y)) * W + (((xx % W) + W) % W)]
@@ -125,15 +125,27 @@ function light(x, yy) {
   const gx = (at(x + 8, yy) - at(x - 8, yy)) / 16
   const lit = (-gy * 0.8 - gx * 0.3) * 14
   const s = smoke(x, yy - EH, 3)
-  const l = clamp(0.52 + lit * 0.7 + s * 0.8 + (d - 0.6) * 0.35)
-  return { l, s }
+  return clamp(0.52 + lit * 0.7 + s * 0.8 + (d - 0.6) * 0.35)
 }
 
-/**
- * Рисунок дыма — из прозрачности: густые места — самые светлые, в редких проступает фон. На тёмном фоне
- * это складывается в светлые клубы с тёмными провалами. На белом фоне сложилось бы в ровную пелену,
- * поэтому в светлой теме тон обратный: густые клубы — серые, редкие места — светлые и прозрачные.
- */
+// Широкая тень похожа на просвет даже в непрозрачном дыме. Выравниваем
+// местный средний тон по горизонтали, сохраняя светотень отдельных клубов.
+// Окно переходит через стык плиток, поэтому рисунок остаётся непрерывным.
+const tones = new Float32Array(W * TALL)
+const radius = 64
+for (let y = 0; y < TALL; y++) {
+  const row = Array.from({ length: W }, (_, x) => light(x, y))
+  for (let x = 0; x < W; x++) {
+    let sum = 0
+    for (let dx = 1 - radius; dx < radius; dx++) {
+      sum += row[(x + dx + W) % W] * (radius - Math.abs(dx))
+    }
+    const average = sum / (radius * radius)
+    tones[y * W + x] = clamp(0.575 + 1.15 * (row[x] - average))
+  }
+}
+
+// В светлой теме тон обратный, чтобы клубы были видны на белом фоне.
 function rgbOf(theme, l0) {
   const l = theme === 'light' ? 1 - l0 : l0
   const c = THEMES[theme]
@@ -153,12 +165,6 @@ const rim = Array.from({ length: W }, (_, x) => {
   const u = (x / W) * Math.PI * 2
   return 4 * Math.sin(3 * u) + 2.5 * Math.sin(5 * u + 2) + 1.5 * Math.sin(7 * u - 1)
 })
-
-/**
- * Плотность дыма (непрозрачность) в сплошной части: не стена, а вуаль — светлые клубы гуще,
- * провалы между ними прозрачнее; сквозь дым угадывается путь (решение владельца: «менее густой»).
- */
-const veil = (theme, l, s) => clamp((theme === 'light' ? 0.56 : 0.5) + l * 0.32 + s * 0.35)
 
 // Заранее соединяем три слоя дыма и заливку, которые раньше накладывались в SVG.
 // Непрозрачное основание в светлой теме — заливка поверх белого фона пути.
@@ -181,15 +187,14 @@ function denseTile(theme, smokeTile) {
   return dense
 }
 
-// Густота меняется вслед за клубами, без общей для всей ширины горизонтали.
-// Плавное начало и окончание перехода, даже там, где базовая вуаль почти прозрачна.
+// Густота плавно нарастает с глубиной. Небольшая волна смягчает переход.
 function edgeTile(veilTile, dense, lastRow) {
   const edge = new Uint8ClampedArray(W * (EH + FOG_OVERLAP) * 4)
   for (let y = 0; y < EH; y++) {
     for (let x = 0; x < W; x++) {
       const i = (y * W + x) * 4
       const j = ((H - EH + y) * W + x) * 4
-      const offset = rim[x] + smoke(x, y, 81) * 16
+      const offset = rim[x] * 0.35
       const k = smooth(-55, 55, y - lastRow - 28 - offset)
       const alpha = lerp(veilTile[i + 3] / 255, 1, k)
       if (alpha === 0) continue
@@ -202,11 +207,13 @@ function edgeTile(veilTile, dense, lastRow) {
 }
 
 for (const theme of Object.keys(THEMES)) {
+  // Одинаковая плотность слева направо, независимо от света и тени.
+  const veil = theme === 'light' ? 0.75 : 0.69
   const body = new Uint8ClampedArray(W * H * 4)
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
-      const { l, s } = light(x, EH + y)
-      body.set([...rgbOf(theme, l), Math.round(veil(theme, l, s) * 255)], (y * W + x) * 4)
+      const tone = tones[(EH + y) * W + x]
+      body.set([...rgbOf(theme, tone), Math.round(veil * 255)], (y * W + x) * 4)
     }
   const dense = denseTile(theme, body)
   await save(`fog-body-${theme}.webp`, W, H, dense, true)
@@ -215,11 +222,10 @@ for (const theme of Object.keys(THEMES)) {
   const edge = new Uint8ClampedArray(W * EH * 4)
   for (let r = 0; r < EH; r++)
     for (let x = 0; x < W; x++) {
-      const { l, s } = light(x, r)
-      const depth = r - rim[x]
+      const depth = r - rim[x] * (1 - smooth(42, 92, r))
       const detail = lerp(0.4, 1, smooth(45, 98, depth))
-      const tone = lerp(0.52, l, detail)
-      const a = smooth(14, 92, depth) * veil(theme, tone, s * detail) * 0.96
+      const tone = lerp(0.52, tones[r * W + x], detail)
+      const a = smooth(14, 92, depth) * veil * 0.96
       edge.set([...rgbOf(theme, tone), Math.round(a * 255)], (r * W + x) * 4)
     }
   await save(`fog-edge-${theme}.webp`, W, EH + FOG_OVERLAP, edgeTile(edge, dense, FOG_LAST_ROW.normal), true)
@@ -231,7 +237,7 @@ for (const theme of Object.keys(THEMES)) {
     for (let x = 0; x < W; x++) {
       const s = smoke(x * 1, r * 1.6 + 300, 41)
       const bell = smooth(0, WH * 0.45, r) * (1 - smooth(WH * 0.7, WH, r))
-      const a = smooth(0.02, 0.3, s) * bell * smooth(20, 85, r) * 0.49
+      const a = smooth(0.02, 0.3, s) * bell * smooth(20, 85, r) * 0.18
       wisp.set([...rgbOf(theme, clamp(0.62 + s * 0.6)), Math.round(a * 255)], (r * W + x) * 4)
     }
   await save(`fog-wisp-${theme}.webp`, W, WH, wisp)

@@ -1,6 +1,6 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { FOG_EDGE, FOG_OVERLAP } from '../src/path/fogLayout.ts'
+import { FOG_EDGE, FOG_LAST_ROW, FOG_OVERLAP } from '../src/path/fogLayout.ts'
 
 // Проверяем именно картинки, которые получает телефон, включая сжатие WebP.
 const width = 512
@@ -48,5 +48,46 @@ describe.each(['light', 'dark'])('туман пути (%s)', (theme) => {
     const mean = heights.reduce((sum, h) => sum + h, 0) / width
     expect(mean).toBeGreaterThanOrEqual(39)
     expect(mean).toBeLessThanOrEqual(45)
+  })
+
+  it.each(['edge', 'future'])('%s слегка просвечивает у замка по всей ширине', async (kind) => {
+    const edge = await tile(kind, theme)
+    const y = (kind === 'edge' ? FOG_LAST_ROW.normal : FOG_LAST_ROW.future) + 45
+    const opacity = Array.from({ length: width }, (_, x) => edge[y * stride + x * 4 + 3] / 255)
+    expect(Math.min(...opacity)).toBeGreaterThan(0.84)
+    expect(Math.max(...opacity)).toBeLessThan(0.95)
+    expect(Math.max(...opacity) - Math.min(...opacity)).toBeLessThan(0.04)
+  })
+
+  it.each(['edge', 'future', 'body'])('%s без широких просветов в движении', async (kind) => {
+    const fog = await tile(kind, theme)
+    const wisp = await tile('wisp', theme)
+    const bg = theme === 'dark' ? 26 : 255
+    // Даже непрозрачная тень может выглядеть как провал. Ниже кромки сравниваем
+    // среднюю яркость участков шириной с урок при разных положениях струек.
+    const patch = 80
+    let widest = 0
+    for (let y = kind === 'body' ? 0 : 80; y < fog.length / stride; y += 4) {
+      const moving = kind !== 'body' && y < wisp.length / stride
+      for (const dx of moving ? [0, 128, 256, 384] : [0]) {
+        const row = Array.from({ length: width }, (_, x) => {
+          const i = y * stride + x * 4
+          const value = bg + (fog[i + 1] - bg) * fog[i + 3] / 255
+          if (!moving) return value
+          const j = y * stride + ((x + dx) % width) * 4
+          return value + (wisp[j + 1] - value) * wisp[j + 3] / 255
+        })
+        let sum = row.slice(0, patch).reduce((a, b) => a + b, 0)
+        let min = sum
+        let max = sum
+        for (let x = 0; x < width; x++) {
+          sum += row[(x + patch) % width] - row[x]
+          min = Math.min(min, sum)
+          max = Math.max(max, sum)
+        }
+        widest = Math.max(widest, (max - min) / patch)
+      }
+    }
+    expect(widest).toBeLessThan(theme === 'dark' ? 18 : 14)
   })
 })
