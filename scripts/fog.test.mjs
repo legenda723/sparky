@@ -28,4 +28,25 @@ describe.each(['light', 'dark'])('туман пути (%s)', (theme) => {
     }
     expect(widest).toBeLessThan(width / 2)
   })
+
+  it.each(['edge', 'future'])('%s имеет пологую кромку без полосы и больших перепадов', async (kind) => {
+    const edge = await tile(kind, theme)
+    // Уровень в 20 % от контраста плотного дыма с фоном. Смотрим всю ширину
+    // движущейся плитки, включая то, что при входе находится за экраном.
+    const bg = theme === 'dark' ? 26 : 255
+    const threshold = theme === 'dark' ? 23 : 11
+    const heights = Array.from({ length: width }, (_, x) => {
+      for (let y = 0; y < FOG_EDGE; y++) {
+        const i = y * stride + x * 4
+        if (Math.abs(edge[i + 1] - bg) * edge[i + 3] / 255 >= threshold) return y
+      }
+      return FOG_EDGE
+    })
+    const span = Math.max(...heights) - Math.min(...heights)
+    expect(span).toBeGreaterThanOrEqual(6)
+    expect(span).toBeLessThanOrEqual(18)
+    const mean = heights.reduce((sum, h) => sum + h, 0) / width
+    expect(mean).toBeGreaterThanOrEqual(39)
+    expect(mean).toBeLessThanOrEqual(45)
+  })
 })

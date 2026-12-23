@@ -14,6 +14,7 @@ import { GhostInfo, NodeInfo, ReviewInfo, TrainingInfo } from '../path/NodeInfo'
 import { TrainingBanner } from '../path/TrainingBanner'
 import { StreakChip, StreakInfo } from '../path/PathBar'
 import { itemId, PathTrack, ROW } from '../path/PathTrack'
+import { pathScrollSize } from '../path/pathScroll'
 import { now } from '../srs/clock'
 import { dayKey } from '../srs/day'
 import { plural } from '../srs/status'
@@ -22,9 +23,6 @@ import { EmptyState } from '../ui/EmptyState'
 import { Popover } from '../ui/Popover'
 import { TextButton } from '../ui/TextButton'
 import { useToast } from '../ui/Toast'
-
-/** Сплошной дым ниже последнего места: до него можно долистать, дальше — только «резинка». */
-const FOG_TAIL = 120
 
 type Selected = { id: string }
 
@@ -91,7 +89,9 @@ export function PathScreen() {
   const data = useCachedLiveQuery(PATH_KEY, () => loadPath(db, now()), [tick])
   const reduce = useReducedMotion() ?? false
   const toast = useToast()
+  const viewportRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const tailRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const refs = useRef(new Map<string, HTMLElement>())
   const anchor = useRef<HTMLElement | null>(null)
@@ -114,31 +114,52 @@ export function PathScreen() {
   // Положение не зависит от того, есть ли сейчас повторения. Когда всё пройдено,
   // окно пути привязано к месту следующего урока, а не к первому пройденному.
   const reviewAt = data ? reviewKey(data.path, data.today.dueNow) : undefined
-  const anchorIndex = view?.anchorIndex ?? -1
   const currentKey = view ? pathAnchorKey(view) : undefined
+  // Высота от центра текущего места до конца последнего ряда. Нижние 60 %
+  // видимой области уже заняты путём. Остальное рисуем за её краем для «резинки».
+  const below = view?.fog ? (view.entries.length - view.anchorIndex - 0.5) * ROW : 0
   const scrolledTo = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
-    if (!currentKey) {
+    const box = scrollRef.current
+    const viewport = viewportRef.current
+    const tail = tailRef.current
+    if (!box || !viewport) return
+    if (!currentKey || !tail) {
+      // На пустом пути тоже выбираем два технических пикселя сразу.
+      box.style.height = ''
+      box.scrollTop = 2
       scrolledTo.current = undefined
       return
     }
-    if (currentKey === scrolledTo.current) return
-    // Путь едет — всплывашка осталась бы висеть над прежним местом.
-    setSelected(null)
-    const frame = requestAnimationFrame(() => {
-      const box = scrollRef.current
-      const track = trackRef.current
-      if (!box || !track) return
-      // Отступы до самой прокрутки без масштаба входящего экрана и подпрыгивания кнопки.
-      let center = (anchorIndex + 0.5) * ROW
-      for (let el: Element | null = track; el instanceof HTMLElement && el !== box; el = el.offsetParent) {
-        center += el.offsetTop
-      }
-      box.scrollTo({ top: Math.max(0, center - box.clientHeight * 0.4), behavior: reduce ? 'instant' : 'smooth' })
+    // Обе высоты меняются в одном кадре. Без transition-none даже переход
+    // в 1 мс при «Уменьшении движения» оставляет старый предел прокрутки.
+    const fit = (visible: number) => {
+      const size = pathScrollSize(visible, below)
+      box.style.height = `${size.height}px`
+      tail.style.height = `${size.tail}px`
+    }
+    let height = viewport.clientHeight
+    fit(height)
+    if (currentKey !== scrolledTo.current) {
+      setSelected(null)
+      // Первый кадр уже на нижней границе. К следующему уроку едем плавно.
+      const smooth = scrolledTo.current !== undefined && !reduce
+      box.scrollTo({ top: box.scrollHeight, behavior: smooth ? 'smooth' : 'instant' })
       scrolledTo.current = currentKey
+    }
+
+    // При изменении доступной высоты на iPhone сохраняем нижнюю границу,
+    // но не возвращаем вниз того, кто листает пройденные уроки.
+    const resize = new ResizeObserver(() => {
+      if (height === viewport.clientHeight) return
+      const atEnd = box.scrollHeight - box.clientHeight - box.scrollTop < 1
+      height = viewport.clientHeight
+      fit(height)
+      if (atEnd) box.scrollTop = box.scrollHeight
     })
-    return () => cancelAnimationFrame(frame)
-  }, [currentKey, anchorIndex, reduce])
+    resize.observe(viewport)
+    return () => resize.disconnect()
+  }, [currentKey, below, reduce])
 
   const setRef = (id: string, el: HTMLElement | null) => {
     if (el) refs.current.set(id, el)
@@ -181,49 +202,51 @@ export function PathScreen() {
         {data && <StreakChip header={data.header} chipRef={(el) => setRef(STREAK_ID, el)} onClick={() => show({ id: STREAK_ID })} />}
       </header>
 
-      {/* Родная «резинка» iPhone: оттянешь путь за конец — снизу тянется тот же туман (Fog рисует его за краем). */}
-      <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-y-contain">
-        {/* Всегда на 2 px длиннее экрана: iPhone прокручивает и пружинит, только если есть что листать (короткий путь). */}
-        <div className="flex min-h-[calc(100%+2px)] flex-col bg-bg pt-2 pr-[calc(16px+var(--safe-right))] pl-[calc(16px+var(--safe-left))]">
-        {data && view && data.path.items.length === 0 && (
-          <EmptyState title="Добавь первые слова" text="Каждые 5 слов — новый урок на пути. Слова добавляешь ты сам — те, что встречаешь.">
-            <Button block onClick={() => navigate('words')}>
-              Добавить первые слова
-            </Button>
-          </EmptyState>
-        )}
-        {data && view && view.entries.length > 0 && (
-          <div className="relative flex flex-1 flex-col">
-            {/* Одна змейка без разделов: колоды — только папки во вкладке «Слова» (решение владельца 2026-10-27).
-                Наверху — плашка «ТРЕНИРОВКА» на месте прежней плашки раздела, прилипает к верху так же.
-                Обёртка без фона: фон-прямоугольник был виден поверх тумана как «вырезанная» рамка (владелец 2026-10-28). */}
-            <div className="sticky -top-2 z-10 pt-2 pb-2">
-              <TrainingBanner ref={(el) => setRef(TRAINING_ID, el)} onClick={training} />
-            </div>
-            {view.hiddenBefore > 0 && (
-              <div className="mt-2 flex justify-center">
-                <TextButton onClick={() => setShowAll(true)}>
-                  {`Показать ещё ${view.hiddenBefore} ${plural(view.hiddenBefore, 'пройденный урок', 'пройденных урока', 'пройденных уроков')}`}
-                </TextButton>
+      {/* Видимое окно обрезает только рисунок под панелью, сам список остаётся целым при оттягивании. */}
+      <div ref={viewportRef} className="relative min-h-0 flex-1 overflow-clip">
+        <div ref={scrollRef} className="no-scrollbar relative h-full overflow-x-clip overflow-y-auto overscroll-y-contain transition-none">
+          {/* 2 px для «резинки» даже на коротком пути. Добавляем их сверху и сразу прокручиваем. */}
+          <div className="flex min-h-[calc(100%+2px)] flex-col bg-bg pt-[10px] pr-[calc(16px+var(--safe-right))] pl-[calc(16px+var(--safe-left))]">
+            {data && view && data.path.items.length === 0 && (
+              <EmptyState title="Добавь первые слова" text="Каждые 5 слов — новый урок на пути. Слова добавляешь ты сам — те, что встречаешь.">
+                <Button block onClick={() => navigate('words')}>
+                  Добавить первые слова
+                </Button>
+              </EmptyState>
+            )}
+            {data && view && view.entries.length > 0 && (
+              <div className="relative flex flex-1 flex-col">
+                {/* Одна змейка без разделов: колоды — только папки во вкладке «Слова» (решение владельца 2026-10-27).
+                    Наверху — плашка «ТРЕНИРОВКА» на месте прежней плашки раздела, прилипает к верху так же.
+                    Обёртка без фона: фон-прямоугольник был виден поверх тумана как «вырезанная» рамка (владелец 2026-10-28). */}
+                <div className="sticky -top-2 z-10 pt-2 pb-2">
+                  <TrainingBanner ref={(el) => setRef(TRAINING_ID, el)} onClick={training} />
+                </div>
+                {view.hiddenBefore > 0 && (
+                  <div className="mt-2 flex justify-center">
+                    <TextButton onClick={() => setShowAll(true)}>
+                      {`Показать ещё ${view.hiddenBefore} ${plural(view.hiddenBefore, 'пройденный урок', 'пройденных урока', 'пройденных уроков')}`}
+                    </TextButton>
+                  </div>
+                )}
+                <div ref={trackRef} className="mt-4">
+                  <PathTrack
+                    entries={view.entries}
+                    color="green"
+                    nodeCount={nodeCount}
+                    setRef={setRef}
+                    onSelect={select}
+                    deep={deep}
+                    futureTail={futureTail}
+                    review={reviewAt ? { key: reviewAt, count: data.today.due } : undefined}
+                  />
+                </div>
+                {/* На высоком экране дополняем туман до нижнего края видимой области. */}
+                <div ref={tailRef} aria-hidden className="shrink-0 transition-none" />
+                {view.fog && lastRow !== null && <Fog lastRow={lastRow} futureTail={futureTail} />}
               </div>
             )}
-            <div ref={trackRef} className="mt-4">
-              <PathTrack
-                entries={view.entries}
-                color="green"
-                nodeCount={nodeCount}
-                setRef={setRef}
-                onSelect={select}
-                deep={deep}
-                futureTail={futureTail}
-                review={reviewAt ? { key: reviewAt, count: data.today.due } : undefined}
-              />
-            </div>
-            {/* Ровно 120 px за последним рядом. В конце пройденного пути это место уже занимают будущие уроки. */}
-            {view.fog && !futureTail && <div aria-hidden className="shrink-0" style={{ height: FOG_TAIL }} />}
-            {view.fog && lastRow !== null && <Fog lastRow={lastRow} futureTail={futureTail} />}
           </div>
-        )}
         </div>
       </div>
 

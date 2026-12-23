@@ -30,7 +30,7 @@ export function Fog({ lastRow, futureTail }: { lastRow: number; futureTail: bool
     const from = prevTop.current
     prevTop.current = top
     const el = ref.current
-    if (!el || from === top || reduce) return
+    if (!el || from >= top || reduce) return
     el.animate([{ transform: `translateY(${from - top}px)` }, { transform: 'translateY(0)' }], {
       duration: 1400,
       easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
