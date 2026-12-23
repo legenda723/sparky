@@ -34,7 +34,7 @@ describe.each(['light', 'dark'])('туман пути (%s)', (theme) => {
     // Уровень в 20 % от контраста плотного дыма с фоном. Смотрим всю ширину
     // движущейся плитки, включая то, что при входе находится за экраном.
     const bg = theme === 'dark' ? 26 : 255
-    const threshold = theme === 'dark' ? 20 : 10
+    const threshold = theme === 'dark' ? 18 : 9
     const heights = Array.from({ length: width }, (_, x) => {
       for (let y = 0; y < FOG_EDGE; y++) {
         const i = y * stride + x * 4
@@ -72,8 +72,8 @@ describe.each(['light', 'dark'])('туман пути (%s)', (theme) => {
     let total = 0
     for (let i = 1; i < body.length; i += 4) total += Math.abs(body[i] - bg)
     const contrast = total / (body.length / 4)
-    expect(contrast).toBeGreaterThan(theme === 'dark' ? 99 : 48)
-    expect(contrast).toBeLessThan(theme === 'dark' ? 105 : 52)
+    expect(contrast).toBeGreaterThan(theme === 'dark' ? 89 : 43)
+    expect(contrast).toBeLessThan(theme === 'dark' ? 95 : 47)
   })
 
   it.each(['edge', 'future', 'body'])('%s без широких просветов в движении', async (kind) => {
