@@ -62,7 +62,21 @@ export function NodeInfo({ node, total, data, onStart, onReview, onMore }: NodeI
   if (today.dueNow > 0) return <ReviewInfo due={today.dueNow} onStart={onReview} />
 
   const left = node.cardIds.length - node.introduced
-  const n = Math.min(left, today.newAvailable, data.newPerLesson)
+  const resumed = today.resumedIds ?? []
+  const pending = resumed.filter((id) => node.cardIds.includes(id)).length
+  const n = Math.min(left - pending, today.newAvailable - resumed.length, data.newPerLesson)
+  if (pending > 0) {
+    return (
+      <>
+        <Title>{title}</Title>
+        <Text>{`Осталось закончить ${words(pending)}`}</Text>
+        {n > 0 && <Text>{newWords(n)}</Text>}
+        <div className="mt-4">
+          <Button block onClick={onStart}>Продолжить</Button>
+        </div>
+      </>
+    )
+  }
   if (n === 0) {
     const est = data.plan.extraEstimate
     return (

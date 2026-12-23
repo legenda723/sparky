@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { State } from 'ts-fsrs'
+import { Rating, State } from 'ts-fsrs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { addCards } from './cards'
 import { SparkyDb } from './db'
@@ -8,8 +8,9 @@ import { loadPath } from './path'
 import { DEFAULT_SETTINGS } from './types'
 import { loadDeckStats } from '../words/deckStats'
 import { nextShow } from '../srs/status'
-import { loadLessonInput } from './review'
-import { buildLesson } from '../srs/lesson'
+import { loadLessonInput, markIntroduced, saveAnswer, undoAnswer } from './review'
+import { buildLesson, isNewWordBonus, startLesson } from '../srs/lesson'
+import { outcomes } from '../srs/scheduler'
 
 let n = 0
 const opened: SparkyDb[] = []
@@ -28,6 +29,36 @@ afterEach(async () => {
 const T = new Date('2026-10-18T15:00')
 
 describe('путь из базы', () => {
+  it('десятое знакомство без оценки можно закончить даже завтра, без нового списания', async () => {
+    const db = freshDb()
+    const deck = await createDeck(db, { title: 'Еда', emoji: '🍎', color: 'green' })
+    const cards = await addCards(db, deck.id, Array.from({ length: 20 }, (_, i) => ({ front: `w${i}`, back: `с${i}` })))
+    for (const c of cards.slice(0, 10)) await markIntroduced(db, c.id, T, 1000)
+    await db.cards.bulkUpdate(cards.slice(0, 9).map((c) => ({
+      key: c.id, changes: { state: State.Review, due: new Date('2026-10-25T10:00') },
+    })))
+    const id = cards[9].id
+    const tomorrow = new Date('2026-10-19T04:00')
+    for (const at of [T, tomorrow]) {
+      const { path, today, plan } = await loadPath(db, at)
+      expect(plan).toMatchObject({ done: false, freshLeft: 10 })
+      expect(today.newAvailable).toBe(at === T ? 1 : 11)
+      const { cards, deckOrder, limits } = await loadLessonInput(db, at)
+      const lesson = buildLesson(cards, deckOrder, at, limits, { kind: 'node', cardIds: path.current!.cardIds })
+      expect(lesson.tasks).toEqual([{ kind: 'graded', cardId: id }])
+      expect(lesson.newCount).toBe(0)
+      expect(isNewWordBonus(startLesson(lesson), id)).toBe(true)
+    }
+    const before = (await db.cards.get(id))!
+    const undo = await saveAnswer(db, { before, grade: Rating.Easy, outcome: outcomes(before, tomorrow, 0.9)[Rating.Easy],
+      exerciseType: 'flip', durationMs: 1000 })
+    expect((await loadLessonInput(db, tomorrow)).limits.newToday).toBe(0)
+    expect((await loadPath(db, tomorrow)).today.newAvailable).toBe(10)
+    expect((await db.cards.get(id))!.introducedAt).toBe(+T)
+    await undoAnswer(db, undo)
+    expect((await loadPath(db, tomorrow)).today.resumedIds).toEqual([id])
+  })
+
   it('в 04:00 обычные повторы доступны везде, короткие шаги ждут срока, лимит общий на все колоды', async () => {
     const db = freshDb()
     const deck = await createDeck(db, { title: 'Еда', emoji: '🍎', color: 'green' })

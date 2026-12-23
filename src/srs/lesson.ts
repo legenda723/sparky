@@ -28,6 +28,7 @@ export interface LessonCardInput extends FsrsCard {
   order: number
   /** Когда слово добавлено — порядок новых слов (как узлы пути). */
   createdAt?: number
+  introducedAt?: number
   suspended: boolean
   deletedAt?: number
 }
@@ -67,6 +68,8 @@ export interface Task {
 
 export interface LessonPlan {
   tasks: Task[]
+  /** Уже видели знакомство, ещё не было первой оценки. */
+  resumedIds?: string[]
   newCount: number
   reviewCount: number
 }
@@ -80,6 +83,7 @@ export interface TodayCounts {
   nextStep?: Date
   /** Сколько новых ещё можно сегодня. */
   newAvailable: number
+  resumedIds?: string[]
 }
 
 /** Что ждёт сегодня. */
@@ -91,11 +95,13 @@ export function todayCounts(
 ): TodayCounts {
   const { ready, soon, fresh } = sortCards(cards, deckOrder, at, limits)
   const nextStep = soon[0]?.due
+  const resumedIds = fresh.filter((c) => c.introducedAt !== undefined).map((c) => c.id)
   return {
+    ...(resumedIds.length && { resumedIds }),
     ...(nextStep && { nextStep }),
     due: ready.length + soon.length,
     dueNow: ready.length,
-    newAvailable: Math.min(fresh.length, newRoom(limits)),
+    newAvailable: resumedIds.length + Math.min(fresh.length - resumedIds.length, newRoom(limits)),
   }
 }
 
@@ -105,6 +111,14 @@ function reviewRoom(limits: LessonLimits): number {
 
 function newRoom(limits: LessonLimits): number {
   return Math.max(0, limits.newPerDay - limits.newToday)
+}
+
+/** Сначала незаконченные слова. Дневное место списано при первом знакомстве. */
+function selectNew(cards: LessonCardInput[], limits: LessonLimits, budget: number) {
+  const resumed = cards.filter((c) => c.introducedAt !== undefined).slice(0, Math.min(MAX_NEW_PER_LESSON, budget))
+  const room = Math.min(MAX_NEW_PER_LESSON - resumed.length, newRoom(limits), newPerLesson(budget - resumed.length))
+  const unseen = cards.filter((c) => c.introducedAt === undefined).slice(0, room)
+  return [...resumed, ...unseen]
 }
 
 /**
@@ -170,16 +184,16 @@ export function buildLesson(
   } else if (mode?.kind === 'node') {
     const blocked = ready.length > 0
     const ids = new Set(mode.cardIds)
-    const room = blocked ? 0 : Math.min(newPerLesson(limits.size), newRoom(limits))
-    newCards = fresh.filter((c) => ids.has(c.id)).slice(0, room)
-    old = due.slice(0, Math.max(0, limits.size - newCards.length * NEW_WORD_COST))
+    newCards = blocked ? [] : selectNew(fresh.filter((c) => ids.has(c.id)), limits, limits.size)
+    const cost = newCards.reduce((n, c) => n + (c.introducedAt === undefined ? NEW_WORD_COST : 1), 0)
+    old = due.slice(0, limits.size - cost)
   } else {
     old = due.slice(0, limits.size)
-    const budgetForNew = Math.floor((limits.size - old.length) / NEW_WORD_COST)
-    newCards = fresh.slice(0, Math.min(MAX_NEW_PER_LESSON, newRoom(limits), budgetForNew))
+    newCards = selectNew(fresh, limits, limits.size - old.length)
   }
 
   const tasks: Task[] = []
+  const resumedIds: string[] = []
   let oi = 0
   let ni = 0
   while (oi < old.length || ni < newCards.length) {
@@ -188,13 +202,20 @@ export function buildLesson(
     const turn = mode?.kind === 'node' || oi >= old.length || slot % NEW_EVERY === NEW_EVERY - 1
     const wantNew = ni < newCards.length && turn
     if (wantNew) {
-      const id = newCards[ni++].id
-      tasks.push({ kind: 'intro', cardId: id }, { kind: 'graded', cardId: id })
+      const { id, introducedAt } = newCards[ni++]
+      if (introducedAt === undefined) tasks.push({ kind: 'intro', cardId: id })
+      else resumedIds.push(id)
+      tasks.push({ kind: 'graded', cardId: id })
     } else {
       tasks.push({ kind: 'graded', cardId: old[oi++].id })
     }
   }
-  return { tasks: withPairs(tasks), newCount: newCards.length, reviewCount: old.length }
+  return {
+    tasks: withPairs(tasks),
+    newCount: newCards.length - resumedIds.length,
+    reviewCount: old.length,
+    ...(resumedIds.length && { resumedIds }),
+  }
 }
 
 /**
@@ -283,7 +304,7 @@ export function startLesson(plan: LessonPlan): LessonState {
     bestStreak: 0,
     lastOk: true,
     easyCount: 0,
-    newPending: [],
+    newPending: plan.resumedIds ?? [],
     xp: 0,
     selfReturned: [],
   }

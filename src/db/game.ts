@@ -170,7 +170,7 @@ export interface PlanStatus {
 /** План на сегодня — по уже загруженным словам и лимитам. */
 export function planFrom(input: LessonInput, at: Date): PlanStatus {
   const today = todayCounts(input.cards, input.deckOrder, at, input.limits)
-  const freshLeft = input.cards.filter((c) => c.state === State.New && !c.suspended).length
+  const freshLeft = input.cards.filter((c) => c.state === State.New && c.introducedAt === undefined && !c.suspended).length
   return {
     done: today.due === 0 && today.newAvailable === 0,
     freshLeft,

@@ -102,8 +102,10 @@ describe('сохранение ответа', () => {
     expect((await db.cards.get(cards[0].id))!.introducedAt).toBe(T.getTime())
     const input = await loadLessonInput(db, T)
     expect(input.limits.newToday).toBe(1)
-    // Знакомство без оценки: слово всё ещё новое — урок снова его предложит
-    expect(buildLesson(input.cards, input.deckOrder, T, input.limits).newCount).toBe(2)
+    // Первое слово ждёт оценки, второе — новое.
+    const plan = buildLesson(input.cards, input.deckOrder, T, input.limits)
+    expect(plan.newCount).toBe(1)
+    expect(plan.tasks.map((t) => t.kind)).toEqual(['graded', 'intro', 'graded'])
     // Ночью в 01:30 — тот же день, завтра в 04:00 — счёт с нуля
     expect((await loadLessonInput(db, new Date('2026-10-19T01:30'))).limits.newToday).toBe(1)
     expect((await loadLessonInput(db, new Date('2026-10-19T04:00'))).limits.newToday).toBe(0)
