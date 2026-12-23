@@ -5,7 +5,7 @@ import type { LessonTarget } from '../app/routes'
 import { newAchievements, type Achievement, type AchievementStats } from '../game/achievements'
 import { buildPath } from '../game/path'
 import { levelInfo } from '../game/progress'
-import { activeQuests, pickQuests, updateQuests, type Quest } from '../game/quests'
+import { activeQuests, pickQuests, QUESTS_PER_DAY, updateQuests, type Quest } from '../game/quests'
 import { countStreakDay, reconcileStreak, streakFromHistory, type Counted, type StreakState } from '../game/streak'
 import { dayKey } from '../srs/day'
 import { extraReviewsEstimate } from '../srs/forecast'
@@ -127,23 +127,28 @@ export async function settleDay(db: SparkyDb, at: Date): Promise<Settled> {
 }
 
 /**
- * Задания на сегодня: выбираются один раз за день из выполнимых сегодня; прогресс — по итогам дня.
+ * Уже выданные задания сохраняются. Свободные места заполняем, когда появились слова.
  * Старое «Набери XP» (записи до 2026-10-27) остаётся в базе, но не возвращается.
  */
 export async function ensureQuests(db: SparkyDb, at: Date): Promise<Quest[]> {
   const key = dayKey(at)
   const have = await db.quests.get(key)
-  if (have) return activeQuests(have.quests as Quest[])
+  const active = activeQuests((have?.quests ?? []) as Quest[])
+  if (active.length >= QUESTS_PER_DAY) return active
   const input = await loadLessonInput(db, at)
   const today = todayCounts(input.cards, input.deckOrder, at, input.limits)
-  const picked = pickQuests(key, { newAvailable: today.newAvailable, due: today.due, lessonSize: input.limits.size })
+  const picked = pickQuests(key, { newAvailable: today.newAvailable, due: today.dueNow, lessonSize: input.limits.size })
   return db.transaction('rw', db.quests, db.days, async () => {
-    // Пока выбирали, задания мог создать другой вызов — не перезаписываем.
+    // Повторно читаем внутри записи: за это время мог прийти ответ или ещё одна вставка.
     const again = await db.quests.get(key)
-    if (again) return activeQuests(again.quests as Quest[])
-    const quests = updateQuests(picked, questStats(await getDay(db, key)))
-    await db.quests.put({ dayKey: key, quests, chestClaimed: false })
-    return quests
+    const stored = (again?.quests ?? []) as Quest[]
+    const current = activeQuests(stored)
+    const additions = picked.filter((q) => !current.some((c) => c.kind === q.kind))
+      .slice(0, Math.max(0, QUESTS_PER_DAY - current.length))
+    if (!additions.length) return current
+    const extra = updateQuests(additions, questStats(await getDay(db, key)))
+    await db.quests.put({ dayKey: key, chestClaimed: false, ...again, quests: [...stored, ...extra] })
+    return [...current, ...extra]
   })
 }
 

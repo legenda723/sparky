@@ -8,7 +8,7 @@ import { addCards } from './cards'
 import { SparkyDb } from './db'
 import { createDeck } from './decks'
 import { addExtraNew, claimPlanScreen, ensureQuests, finishLesson, loadProfileGame, moreNewWords, planStatus, settleDay } from './game'
-import { loadLessonInput, saveAnswer, undoAnswer } from './review'
+import { loadLessonInput, saveAnswer, savePractice, undoAnswer } from './review'
 import { DEFAULT_PROFILE } from './types'
 
 let n = 0
@@ -35,6 +35,22 @@ async function setup(words = 8) {
 }
 
 describe('задания дня в базе', () => {
+  it.each([4, 10])('после добавления слов дополняет задания без потери %i минут, наград и дублей', async (minutes) => {
+    const db = freshDb()
+    expect(await ensureQuests(db, T)).toEqual([{ kind: 'minutes', target: 10, progress: 0, done: false }])
+    await savePractice(db, T, 7, minutes * 60_000)
+    const profile = await db.profile.get('me')
+    const deck = await createDeck(db, { title: 'Еда', emoji: '🍎', color: 'green' })
+    await addCards(db, deck.id, Array.from({ length: 15 }, (_, i) => ({ front: `w${i}`, back: `с${i}` })))
+    const [a, b] = await Promise.all([ensureQuests(db, T), ensureQuests(db, T)])
+    expect(a).toEqual(b)
+    expect(a[0]).toEqual({ kind: 'minutes', target: 10, progress: minutes, done: minutes === 10 })
+    expect(a).toHaveLength(3)
+    expect(new Set(a.map((q) => q.kind)).size).toBe(3)
+    expect(await ensureQuests(db, T)).toEqual(a)
+    expect(await db.profile.get('me')).toEqual(profile)
+  })
+
   it('выбираются один раз за день; ответ двигает прогресс в той же записи, отмена — назад', async () => {
     const { db, cards } = await setup()
     const q1 = await ensureQuests(db, T)
@@ -51,13 +67,15 @@ describe('задания дня в базе', () => {
         { kind: 'reviews', target: 5, progress: 0, done: false },
       ],
     })
-    expect((await ensureQuests(db, T)).map((q) => q.kind)).toEqual(['combo', 'reviews'])
+    const filled = await ensureQuests(db, T)
+    expect(filled.map((q) => q.kind).slice(0, 2)).toEqual(['combo', 'reviews'])
+    expect(filled).toHaveLength(3)
     const c = cards[0]
     const o = outcomes(c, T, 0.9)[Rating.Good]
     const token = await saveAnswer(db, { before: c, grade: Rating.Good, outcome: o, exerciseType: 'choice-en-ru', durationMs: 1000, xp: 60, combo: 3 })
     let q = (await db.quests.get('2026-10-25'))!.quests
     // Старое «Набери XP» в записи остаётся как было — его не двигают и не празднуют.
-    expect(q.map((x) => [x.progress, x.done])).toEqual([
+    expect(q.slice(0, 3).map((x) => [x.progress, x.done])).toEqual([
       [0, false],
       [3, false],
       [1, false],
@@ -66,7 +84,7 @@ describe('задания дня в базе', () => {
     expect((await db.days.get('2026-10-25'))!.goalMet).toBe(false)
     await undoAnswer(db, token)
     q = (await db.quests.get('2026-10-25'))!.quests
-    expect(q.map((x) => x.progress)).toEqual([0, 0, 0])
+    expect(q.map((x) => x.progress)).toEqual([0, 0, 0, 0])
     expect((await db.days.get('2026-10-25'))!.bestCombo).toBe(0)
   })
 })

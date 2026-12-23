@@ -2,6 +2,7 @@ import { Snowflake, Trash2 } from 'lucide-react'
 import { useState, type KeyboardEvent } from 'react'
 import { addCard, updateCard, type CardText, type MediaInput } from '../db/cards'
 import { db } from '../db/db'
+import { ensureQuests } from '../db/game'
 import type { Card, Id } from '../db/types'
 import { useMinuteTick } from '../app/useMinuteTick'
 import { now } from '../srs/clock'
@@ -80,7 +81,11 @@ export function CardEditor({ open, deckId, card, existing, onClose, onAdded, onD
   const save = () => {
     if (disabled) return
     if (card) void submit(() => updateCard(db, card.id, text, media))
-    else void submit(() => addCard(db, deckId, text, media), onAdded)
+    else void submit(() => addCard(db, deckId, text, media), (added) => {
+      // При сбое подбор повторится на пути и перед уроком. Слово уже сохранено.
+      void ensureQuests(db, now()).catch(() => {})
+      onAdded?.(added)
+    })
   }
 
   return (

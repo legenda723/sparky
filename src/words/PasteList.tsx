@@ -2,6 +2,8 @@ import { ClipboardPaste } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { addCards } from '../db/cards'
 import { db } from '../db/db'
+import { ensureQuests } from '../db/game'
+import { now } from '../srs/clock'
 import type { Card, Id } from '../db/types'
 import { plural } from '../srs/status'
 import { Button } from '../ui/Button'
@@ -53,7 +55,10 @@ export function PasteList({ open, deckId, existing, onClose }: PasteListProps) {
     if (disabled) return
     void submit(
       () => addCards(db, deckId, toAdd.map((c) => c.text)),
-      () => toast({ message: `Добавлено: ${n} ${plural(n, 'слово', 'слова', 'слов')}` }),
+      () => {
+        void ensureQuests(db, now()).catch(() => {})
+        toast({ message: `Добавлено: ${n} ${plural(n, 'слово', 'слова', 'слов')}` })
+      },
     )
   }
 
