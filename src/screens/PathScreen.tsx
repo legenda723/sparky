@@ -7,7 +7,7 @@ import { useCachedLiveQuery } from '../db/liveCache'
 import { ensureQuests, moreNewWords, settleDay } from '../db/game'
 import { loadPath, PATH_KEY, type PathData } from '../db/path'
 import { reviewKey, type PathItem, type PathNode } from '../game/path'
-import { deepInFog, pathView } from '../game/pathView'
+import { deepInFog, pathAnchorKey, pathView } from '../game/pathView'
 import { unlockSpeech } from '../media/speech'
 import { Fog } from '../path/Fog'
 import { GhostInfo, NodeInfo, ReviewInfo, TrainingInfo } from '../path/NodeInfo'
@@ -111,29 +111,34 @@ export function PathScreen() {
     if (track && view?.fog) setLastRow(track.offsetTop + track.offsetHeight - ROW)
   }, [view])
 
-  // Плавно к текущему узлу: при открытии и когда текущий сменился (вернулись из урока — память показала прошлый).
-  // Урок повторения в конце пути (новые кончились) — тоже «текущий»: к нему едем так же.
+  // Положение не зависит от того, есть ли сейчас повторения. Когда всё пройдено,
+  // окно пути привязано к месту следующего урока, а не к первому пройденному.
   const reviewAt = data ? reviewKey(data.path, data.today.dueNow) : undefined
-  const currentKey = data?.path.current?.key ?? reviewAt
+  const anchorIndex = view?.anchorIndex ?? -1
+  const currentKey = view ? pathAnchorKey(view) : undefined
   const scrolledTo = useRef<string | undefined>(undefined)
-  const scrollToCurrent = (smooth: boolean) => {
-    const box = scrollRef.current
-    const el = box?.querySelector('[data-current]')
-    if (!box || !el) return
-    const r = el.getBoundingClientRect()
-    const b = box.getBoundingClientRect()
-    const top = Math.max(0, box.scrollTop + r.top - b.top + r.height / 2 - box.clientHeight * 0.4)
-    if (!smooth || reduce) box.scrollTop = top
-    else box.scrollTo({ top, behavior: 'smooth' })
-  }
   useLayoutEffect(() => {
-    if (!currentKey || currentKey === scrolledTo.current) return
-    scrolledTo.current = currentKey
+    if (!currentKey) {
+      scrolledTo.current = undefined
+      return
+    }
+    if (currentKey === scrolledTo.current) return
     // Путь едет — всплывашка осталась бы висеть над прежним местом.
     setSelected(null)
-    requestAnimationFrame(() => scrollToCurrent(true))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentKey])
+    const frame = requestAnimationFrame(() => {
+      const box = scrollRef.current
+      const track = trackRef.current
+      if (!box || !track) return
+      // Отступы до самой прокрутки без масштаба входящего экрана и подпрыгивания кнопки.
+      let center = (anchorIndex + 0.5) * ROW
+      for (let el: Element | null = track; el instanceof HTMLElement && el !== box; el = el.offsetParent) {
+        center += el.offsetTop
+      }
+      box.scrollTo({ top: Math.max(0, center - box.clientHeight * 0.4), behavior: reduce ? 'instant' : 'smooth' })
+      scrolledTo.current = currentKey
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [currentKey, anchorIndex, reduce])
 
   const setRef = (id: string, el: HTMLElement | null) => {
     if (el) refs.current.set(id, el)
@@ -214,9 +219,8 @@ export function PathScreen() {
                 review={reviewAt ? { key: reviewAt, count: data.today.due } : undefined}
               />
             </div>
-            {/* Место под сплошной дым: долистать до него можно, дальше — только «резинка».
-                Отступ 24 сверху — как был между последним разделом и хвостом: конец прокрутки как в 0efb2d7. */}
-            {view.fog && !futureTail && <div aria-hidden className="mt-6 shrink-0" style={{ height: FOG_TAIL }} />}
+            {/* Ровно 120 px за последним рядом. В конце пройденного пути это место уже занимают будущие уроки. */}
+            {view.fog && !futureTail && <div aria-hidden className="shrink-0" style={{ height: FOG_TAIL }} />}
             {view.fog && lastRow !== null && <Fog lastRow={lastRow} futureTail={futureTail} />}
           </div>
         )}

@@ -21,6 +21,8 @@ export interface ViewEntry {
 export interface PathView {
   /** Пройденных уроков над видимой частью (кнопка «Показать ещё N»). */
   hiddenBefore: number
+  /** Номер ряда в окне, к которому едем при входе. −1 у пустого пути. */
+  anchorIndex: number
   entries: ViewEntry[]
   /** Внизу туман (путь не пуст). */
   fog: boolean
@@ -31,17 +33,26 @@ export interface PathView {
   futureTail: boolean
 }
 
+/** У места следующего урока всегда один ключ «+», но при возврате колоды
+ * оно переезжает. Номер на всей змейке, в отличие от ряда в окне, не меняется
+ * при «Показать ещё» — тогда оставляем прокрутку там, где её поставил владелец. */
+export function pathAnchorKey(view: PathView): string | undefined {
+  const entry = view.entries[view.anchorIndex]
+  return entry && `${entry.item.key}:${entry.index}`
+}
+
 /** showAll — владелец показал все пройденные уроки. */
 export function pathView(model: PathModel, showAll: boolean): PathView {
   const items = model.items
-  if (items.length === 0) return { hiddenBefore: 0, entries: [], fog: false, futureTail: false }
+  if (items.length === 0) return { hiddenBefore: 0, anchorIndex: -1, entries: [], fog: false, futureTail: false }
   const cur = model.current
   // Над якорем — не больше KEEP_BEFORE мест.
   const anchor = cur ? items.findIndex((x) => x.key === cur.key) : items.length - 1
   const start = showAll ? 0 : Math.max(0, anchor - KEEP_BEFORE)
   const hiddenBefore = items.slice(0, start).filter((x) => x.kind === 'node').length
 
-  if (!cur) return { hiddenBefore, entries: withFuture(entries(items, start, items.length)), fog: true, futureTail: true }
+  const anchorIndex = anchor - start
+  if (!cur) return { hiddenBefore, anchorIndex, entries: withFuture(entries(items, start, items.length)), fog: true, futureTail: true }
 
   // Под текущим — всегда AHEAD_CLEAR мест ясно и AHEAD_FOGGED под туманом (просьба владельца 2026-10-27);
   // слов впереди не хватает — места достраивают будущие уроки. Дальше путь не рисуется.
@@ -53,7 +64,7 @@ export function pathView(model: PathModel, showAll: boolean): PathView {
     list.push({ item: { kind: 'future', key: `~${k}` }, index: list.at(-1)!.index + 1, fogged: false })
   }
   for (let e = list.length - AHEAD_FOGGED; e < list.length; e++) list[e].fogged = true
-  return { hiddenBefore, entries: list, fog: true, futureTail: false }
+  return { hiddenBefore, anchorIndex, entries: list, fog: true, futureTail: false }
 }
 
 /**

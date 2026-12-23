@@ -1,7 +1,7 @@
 import { State } from 'ts-fsrs'
 import { describe, expect, it } from 'vitest'
 import { buildPath, type PathCard, type PathDeck } from './path'
-import { deepInFog, KEEP_BEFORE, pathView } from './pathView'
+import { deepInFog, KEEP_BEFORE, pathAnchorKey, pathView } from './pathView'
 
 const deck = (id: string, order: number): PathDeck => ({ id, order, archived: false })
 
@@ -65,7 +65,34 @@ describe('что видно на пути', () => {
   })
 
   it('слов нет — пусто, без тумана', () => {
-    expect(pathView(buildPath([deck('a', 0)], []), false)).toEqual({ hiddenBefore: 0, entries: [], fog: false, futureTail: false })
+    expect(pathView(buildPath([deck('a', 0)], []), false)).toEqual({ hiddenBefore: 0, anchorIndex: -1, entries: [], fog: false, futureTail: false })
+  })
+
+  it.each([0, 1, 6, 11])('пройдено %i уроков — открываем у текущего, за ним ещё четыре ряда', (done) => {
+    const model = buildPath([deck('a', 0)], words('a', 'k'.repeat(done * 5) + 'n'))
+    const v = pathView(model, false)
+    expect(v.entries[v.anchorIndex].item).toBe(model.current)
+    expect(v.entries.length - v.anchorIndex - 1).toBe(4)
+  })
+
+  it('всё пройдено — открываем у места следующего урока даже без повторений', () => {
+    const model = buildPath([deck('a', 0)], words('a', 'k'.repeat(55)))
+    for (const expanded of [false, true]) {
+      const v = pathView(model, expanded)
+      expect(v.entries[v.anchorIndex].item.kind).toBe('ghost')
+      expect(v.anchorIndex).toBe(expanded ? 11 : KEEP_BEFORE)
+      expect(v.entries.length - v.anchorIndex - 1).toBe(4)
+    }
+  })
+
+  it('возврат колоды меняет место следующего урока, раскрытие старых уроков — нет', () => {
+    const decks = [deck('a', 0), deck('b', 1)]
+    const first = words('a', 'kkkkk')
+    const before = buildPath(decks, first)
+    const restored = buildPath(decks, [...first, ...words('b', 'k'.repeat(50), 1)])
+    const key = pathAnchorKey(pathView(restored, false))
+    expect(key).not.toBe(pathAnchorKey(pathView(before, false)))
+    expect(key).toBe(pathAnchorKey(pathView(restored, true)))
   })
 
   it('5000 слов — на экране не больше ~11 мест', () => {

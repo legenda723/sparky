@@ -84,8 +84,8 @@ export function Fog({ lastRow, futureTail }: { lastRow: number; futureTail: bool
         <rect className="fog-svg-edge" width="100%" height={FOG_EDGE + FOG_OVERLAP} />
         <rect ref={bodyRef} className="fog-svg-body" y={FOG_EDGE} width="100%" height={FOG_BELOW} />
       </svg>
-      {/* завитки над краем — едут в другую сторону и чуть покачиваются: дым клубится */}
-      <div className="fog-bob absolute inset-x-0 top-0 h-[220px]">
+      {/* Оставляем место под покачивание: струйки даже внизу хода не удлиняют прокрутку. */}
+      <div className="fog-bob absolute inset-x-0 top-0 h-[min(220px,calc(100%-8px))]">
         <div className="fog-drift-back fog-wisp h-full w-[calc(100%+512px)]" />
       </div>
     </div>
