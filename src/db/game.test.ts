@@ -161,6 +161,17 @@ describe('стрик при открытии', () => {
 })
 
 describe('«Выучить ещё 5 новых слов»', () => {
+  it('два быстрых нажатия на экране плана открывают один набор и повышают лимит только на 5', async () => {
+    const { db, cards } = await setup(20)
+    for (const c of cards.slice(0, 10)) {
+      await db.cards.update(c.id, { state: State.Review, due: new Date('2026-10-30T10:00'), introducedAt: +T })
+    }
+    await claimPlanScreen(db, T)
+    const targets = await Promise.all([moreNewWords(db, T), moreNewWords(db, T)])
+    expect(targets).toEqual([{ kind: 'node', index: 2 }, { kind: 'node', index: 2 }])
+    expect((await loadLessonInput(db, T)).limits.newPerDay).toBe(15)
+  })
+
   it('поднимает лимит новых только на сегодня', async () => {
     const { db } = await setup()
     expect((await loadLessonInput(db, T)).limits.newPerDay).toBe(10)

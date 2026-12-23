@@ -197,10 +197,16 @@ export async function claimPlanScreen(db: SparkyDb, at: Date): Promise<PlanStatu
 
 /** «Выучить ещё 5 новых слов»: лимит выше — и сразу урок текущего узла (его новые слова). Нет узла — null. */
 export async function moreNewWords(db: SparkyDb, at: Date): Promise<LessonTarget | null> {
-  await addExtraNew(db, at)
-  const [decks, input] = await Promise.all([db.decks.toArray(), loadLessonInput(db, at)])
-  const cur = buildPath(decks, input.cards).current
-  return cur ? { kind: 'node', index: cur.index } : null
+  // Проверка вместе с записью: второе быстрое касание увидит уже открытый набор.
+  return db.transaction('rw', [db.decks, db.cards, ...dayTables(db)], async () => {
+    const [decks, input] = await Promise.all([db.decks.toArray(), loadLessonInput(db, at)])
+    const cur = buildPath(decks, input.cards).current
+    if (!cur) return null
+    const today = todayCounts(input.cards, input.deckOrder, at, input.limits)
+    if (today.dueNow > 0) return { kind: 'review' } as const
+    if (today.newAvailable === 0) await addExtraNew(db, at)
+    return { kind: 'node', index: cur.index } as const
+  })
 }
 
 /** Ключ памяти игровой части «Профиля» (liveCache). */

@@ -7,7 +7,7 @@ import { outcomes } from '../srs/scheduler'
 import { addCards } from './cards'
 import { SparkyDb } from './db'
 import { createDeck } from './decks'
-import { finishLesson } from './game'
+import { claimPlanScreen, finishLesson } from './game'
 import { loadLessonInput, markIntroduced, saveAnswer, savePractice, undoAnswer } from './review'
 
 let n = 0
@@ -135,6 +135,30 @@ describe('сохранение ответа', () => {
     const saved = (await db.cards.get(inMemory.id))!
     expect(saved.back).toBe('яблоко (фрукт)')
     expect(saved.state).toBe(State.Learning)
+  })
+
+  it('сбой отметки плана отменяет весь итог, после повтора и перезапуска план показан один раз', async () => {
+    const { db, cards: [before, other] } = await setup()
+    await db.cards.update(other.id, { suspended: true })
+    const outcome = outcomes(before, T, 0.9)[Rating.Easy]
+    const next = startLesson({ tasks: [], newCount: 1, reviewCount: 0 })
+    const save = () => saveLessonStep(db, T, next, () =>
+      saveAnswer(db, { before, grade: Rating.Easy, outcome, exerciseType: 'flip', durationMs: 1200, xp: 2 }))
+    let broken = true
+    db.days.hook('updating', (changes) => {
+      if ('planShown' in changes && broken) throw new Error('Сбой отметки плана')
+    })
+    await expect(save()).rejects.toThrow('Сбой отметки плана')
+    expect(await db.reviewLogs.count()).toBe(0)
+    expect(await db.days.count()).toBe(0)
+    expect(await db.profile.count()).toBe(0)
+    broken = false
+    expect((await save()).finish?.plan?.done).toBe(true)
+    db.close()
+    await db.open()
+    expect(await claimPlanScreen(db, T)).toBeNull()
+    expect(await db.profile.get('me')).toMatchObject({ totalXp: 12, streak: 1 })
+    expect(await db.days.get('2026-10-18')).toMatchObject({ lessons: 1, reviews: 1, planShown: true })
   })
 
   it('сбой в конце откатывает и ответ, и итог, повтор после открытия даёт одну запись', async () => {
