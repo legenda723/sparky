@@ -168,7 +168,7 @@ const rim = Array.from({ length: W }, (_, x) => {
 
 // У края ослабляем прозрачный слой, в глубине приближаем цвет к фону.
 // Низ остаётся непрозрачным и на стыке двух картинок не темнеет.
-const density = 0.89
+const density = 0.845
 
 // Заранее соединяем три слоя дыма и заливку, которые раньше накладывались в SVG.
 // Непрозрачное основание в светлой теме — заливка поверх белого фона пути.
@@ -240,7 +240,7 @@ for (const theme of Object.keys(THEMES)) {
     for (let x = 0; x < W; x++) {
       const s = smoke(x * 1, r * 1.6 + 300, 41)
       const bell = smooth(0, WH * 0.45, r) * (1 - smooth(WH * 0.7, WH, r))
-      const a = smooth(0.02, 0.3, s) * bell * smooth(20, 85, r) * 0.10
+      const a = smooth(0.02, 0.3, s) * bell * smooth(20, 85, r) * 0.095
       wisp.set([...rgbOf(theme, clamp(0.62 + s * 0.6)), Math.round(a * 255)], (r * W + x) * 4)
     }
   await save(`fog-wisp-${theme}.webp`, W, WH, wisp)
