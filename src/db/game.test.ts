@@ -2,7 +2,8 @@ import 'fake-indexeddb/auto'
 import { Rating, State } from 'ts-fsrs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nodeCardIds } from '../game/path'
-import { buildLesson } from '../srs/lesson'
+import { afterPractice, buildLesson, startLesson } from '../srs/lesson'
+import { saveLessonStep } from './lessonStep'
 import { outcomes } from '../srs/scheduler'
 import { addCards } from './cards'
 import { SparkyDb } from './db'
@@ -35,6 +36,16 @@ async function setup(words = 8) {
 }
 
 describe('задания дня в базе', () => {
+  it('для трёх слов без вариантов не выдаёт серию или идеальный урок, при пополнении сохраняет цели', async () => {
+    const { db, cards } = await setup(3)
+    const small = await ensureQuests(db, T)
+    expect(small.map((q) => q.kind).sort()).toEqual(['minutes', 'newWords'])
+    await addCards(db, cards[0].deckId, [{ front: 'new', back: 'новое' }])
+    const filled = await ensureQuests(db, T)
+    expect(filled).toHaveLength(3)
+    expect(filled.slice(0, 2)).toEqual(small)
+  })
+
   it.each([4, 10])('после добавления слов дополняет задания без потери %i минут, наград и дублей', async (minutes) => {
     const db = freshDb()
     expect(await ensureQuests(db, T)).toEqual([{ kind: 'minutes', target: 10, progress: 0, done: false }])
@@ -90,6 +101,20 @@ describe('задания дня в базе', () => {
 })
 
 describe('конец урока', () => {
+  it.each([true, false])('тренировка не меняет расписание, стрик зависит от выполнения плана (%s)', async (done) => {
+    const { db, cards } = await setup(done ? 1 : 2)
+    await db.cards.update(cards[0].id, { state: State.Review, stability: 4, due: new Date('2026-11-01T08:00') })
+    const before = await db.cards.toArray()
+    const input = await loadLessonInput(db, T)
+    const plan = buildLesson(before, input.deckOrder, T, input.limits, { kind: 'training', rng: () => 0 })
+    const state = afterPractice(startLesson(plan), 1, true, true)
+    const { finish } = await saveLessonStep(db, T, state, () => savePractice(db, T, 1, 1000, 1))
+    expect(finish?.plan).toBeNull()
+    expect(await db.days.get('2026-10-25')).toMatchObject({ streakDay: done, xp: 8, lessons: 0, reviews: 0 })
+    expect(await db.reviewLogs.count()).toBe(0)
+    expect(await db.cards.toArray()).toEqual(before)
+  })
+
   it('первый урок за день засчитывает стрик, второй — нет; уроки без ошибок копятся', async () => {
     const { db } = await setup()
     const a = await finishLesson(db, T, { xp: 15, perfect: true })

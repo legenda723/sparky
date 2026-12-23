@@ -21,7 +21,7 @@ interface NodeInfoProps {
   /** Сколько узлов на пути. */
   total: number
   data: PathData
-  onStart: () => void
+  onStart: (index: number) => void
   onReview: () => void
   /** «Ещё 5 новых слов» (SPEC 6.5). */
   onMore: () => void
@@ -63,16 +63,18 @@ export function NodeInfo({ node, total, data, onStart, onReview, onMore }: NodeI
 
   const left = node.cardIds.length - node.introduced
   const resumed = today.resumedIds ?? []
-  const pending = resumed.filter((id) => node.cardIds.includes(id)).length
+  // После разморозки старого слова начатое могло сдвинуться в другой узел.
+  const resume = data.resumeNode ?? node
+  const pending = resumed.filter((id) => resume.cardIds.includes(id)).length
   const n = Math.min(left - pending, today.newAvailable - resumed.length, data.newPerLesson)
   if (pending > 0) {
     return (
       <>
-        <Title>{title}</Title>
+        <Title>{`Урок ${resume.index + 1} из ${total}`}</Title>
         <Text>{`Осталось закончить ${words(pending)}`}</Text>
         {n > 0 && <Text>{newWords(n)}</Text>}
         <div className="mt-4">
-          <Button block onClick={onStart}>Продолжить</Button>
+          <Button block onClick={() => onStart(resume.index)}>Продолжить</Button>
         </div>
       </>
     )
@@ -103,7 +105,7 @@ export function NodeInfo({ node, total, data, onStart, onReview, onMore }: NodeI
       <Title>{title}</Title>
       <Text>{n < left ? `${newWords(n)} из ${left}` : newWords(n)}</Text>
       <div className="mt-4">
-        <Button block onClick={onStart}>
+        <Button block onClick={() => onStart(node.index)}>
           Начать
         </Button>
       </div>

@@ -1,5 +1,5 @@
 // Данные экрана «Путь» (SPEC 7.1): путь и полоса сверху (стрик).
-import { buildPath, type PathModel } from '../game/path'
+import { buildPath, type PathModel, type PathNode } from '../game/path'
 import { isDayDone, isStreakAlarm, reconcileStreak, streakWeek, type StreakState, type WeekDay } from '../game/streak'
 import { addDays, dayKey, weekday } from '../srs/day'
 import { newPerLesson, todayCounts, type TodayCounts } from '../srs/lesson'
@@ -13,6 +13,8 @@ export const PATH_KEY = 'path'
 
 export interface PathData {
   path: PathModel
+  /** Куда вернуться, если лимит исчерпан, а слова после разморозки сместились. */
+  resumeNode?: PathNode
   today: TodayCounts
   /** Сколько новых слов помещается в один урок (по размеру урока). */
   newPerLesson: number
@@ -62,11 +64,18 @@ export async function loadHeader(db: SparkyDb, at: Date): Promise<PathHeader> {
 export async function loadPath(db: SparkyDb, at: Date): Promise<PathData> {
   const [decks, input] = await Promise.all([db.decks.orderBy('order').toArray(), loadLessonInput(db, at)])
   const header = await loadHeader(db, at)
+  const path = buildPath(decks, input.cards)
+  const today = todayCounts(input.cards, input.deckOrder, at, input.limits)
+  const pending = today.resumedIds
+  const resumeNode = pending && pending.length === today.newAvailable
+    ? path.items.find((item): item is PathNode => item.kind === 'node' && item.cardIds.some((id) => pending.includes(id)))
+    : undefined
   return {
     header,
     plan: planFrom(input, at),
-    path: buildPath(decks, input.cards),
-    today: todayCounts(input.cards, input.deckOrder, at, input.limits),
+    path,
+    today,
+    resumeNode,
     newPerLesson: newPerLesson(input.limits.size),
     words: new Map(input.cards.map((c) => [c.id, { front: c.front, back: c.back }])),
   }

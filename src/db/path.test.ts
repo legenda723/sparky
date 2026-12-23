@@ -29,6 +29,26 @@ afterEach(async () => {
 const T = new Date('2026-10-18T15:00')
 
 describe('путь из базы', () => {
+  it('после разморозки более раннего слова начатое доступно даже в другом узле', async () => {
+    const db = freshDb()
+    const deck = await createDeck(db, { title: 'Еда', emoji: '🍎', color: 'green' })
+    const cards = await addCards(db, deck.id, Array.from({ length: 11 }, (_, i) => ({ front: `w${i}`, back: `с${i}` })))
+    await db.cards.update(cards[0].id, { suspended: true })
+    for (const c of cards.slice(1)) await markIntroduced(db, c.id, T, 100)
+    for (const c of cards.slice(1, 10)) {
+      await db.cards.update(c.id, { state: State.Review, due: new Date('2026-10-25T10:00') })
+    }
+    expect((await loadPath(db, T)).path.current?.index).toBe(1)
+    await db.cards.update(cards[0].id, { suspended: false })
+    const data = await loadPath(db, T)
+    expect(data.path.current?.index).toBe(0)
+    expect(data.resumeNode?.index).toBe(2)
+    const input = await loadLessonInput(db, T)
+    expect(buildLesson(input.cards, input.deckOrder, T, input.limits, {
+      kind: 'node', cardIds: data.resumeNode!.cardIds,
+    }).tasks).toEqual([{ kind: 'graded', cardId: cards[10].id }])
+  })
+
   it('десятое знакомство без оценки можно закончить даже завтра, без нового списания', async () => {
     const db = freshDb()
     const deck = await createDeck(db, { title: 'Еда', emoji: '🍎', color: 'green' })

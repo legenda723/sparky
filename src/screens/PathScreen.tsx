@@ -2,12 +2,12 @@
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { navigate, openLesson, type LessonTarget } from '../app/routes'
-import { useMinuteTick } from '../app/useMinuteTick'
+import { useMinuteTick, useStepDeadline } from '../app/useMinuteTick'
 import { db } from '../db/db'
 import { useCachedLiveQuery } from '../db/liveCache'
 import { ensureQuests, moreNewWords, settleDay } from '../db/game'
 import { loadPath, PATH_KEY } from '../db/path'
-import { reviewKey, type PathItem, type PathNode } from '../game/path'
+import { reviewKey, type PathItem } from '../game/path'
 import { deepInFog, itemId, pathAnchorKey, pathView, selectedItem } from '../game/pathView'
 import { unlockSpeech } from '../media/speech'
 import { Fog } from '../path/Fog'
@@ -62,9 +62,10 @@ function startLesson(target: LessonTarget) {
 }
 
 export function PathScreen() {
-  const tick = useMinuteTick()
+  const { tick, refresh } = useMinuteTick()
   useSettleDay(tick)
   const data = useCachedLiveQuery(PATH_KEY, () => loadPath(db, now()), [tick])
+  useStepDeadline(data?.today.nextStep?.getTime(), refresh)
   const reduce = useReducedMotion() ?? false
   const toast = useToast()
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -235,10 +236,9 @@ export function PathScreen() {
             node={found}
             total={nodeCount}
             data={data}
-            onStart={() => {
-              const node = found as PathNode
+            onStart={(index) => {
               close()
-              startLesson({ kind: 'node', index: node.index })
+              startLesson({ kind: 'node', index })
             }}
             onReview={() => {
               close()

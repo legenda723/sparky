@@ -10,6 +10,7 @@ export interface DeckStats {
   total: number
   mastered: number
   due: number
+  nextStep?: number
 }
 
 export function statsByDeck(cards: Card[], at: Date, input: LessonInput): Map<Id, DeckStats> {
@@ -20,7 +21,11 @@ export function statsByDeck(cards: Card[], at: Date, input: LessonInput): Map<Id
     if (c.deletedAt !== undefined) continue
     const s = map.get(c.deckId) ?? { total: 0, mastered: 0, due: 0 }
     s.total++
-    if (cardStatus(c) === 'mastered') s.mastered++
+    const status = cardStatus(c)
+    if (status === 'mastered') s.mastered++
+    if (status === 'learning' && !c.suspended && c.due > at && input.deckOrder.has(c.deckId)) {
+      s.nextStep = Math.min(s.nextStep ?? Infinity, +c.due)
+    }
     if (input.deckOrder.has(c.deckId) && (allowed ? allowed.has(c.id) : isDue(c, at, tomorrow))) s.due++
     map.set(c.deckId, s)
   }

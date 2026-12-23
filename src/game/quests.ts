@@ -27,6 +27,8 @@ export interface QuestDayStats {
 
 /** Что можно сделать сегодня — чтобы не выпало невыполнимое задание. */
 export interface QuestContext {
+  /** Достаточно ли разных вариантов для заданий, которые проверяет приложение. */
+  canCheck?: boolean
   /** Сколько новых слов ещё можно сегодня (с лимитом). */
   newAvailable: number
   /** Сколько повторений на сегодня. */
@@ -85,6 +87,7 @@ function candidates(ctx: QuestContext): Pick<Quest, 'kind' | 'target'>[] {
   if (lessons >= 2) out.push({ kind: 'lessons', target: 2 })
   if (ctx.newAvailable >= 3) out.push({ kind: 'newWords', target: Math.min(5, ctx.newAvailable) })
   if (ctx.due >= 5) out.push({ kind: 'reviews', target: Math.min(20, Math.floor(ctx.due / 5) * 5) })
+  if (ctx.canCheck === false) return out
   // Каждое новое слово — 1–2 задания с выбором; в повторениях проверяемые — ввод и аудирование.
   const checkable = ctx.newAvailable * 2 + ctx.due
   if (checkable >= 12) out.push({ kind: 'combo', target: 10 })

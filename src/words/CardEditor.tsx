@@ -4,7 +4,7 @@ import { addCard, updateCard, type CardText, type MediaInput } from '../db/cards
 import { db } from '../db/db'
 import { ensureQuests } from '../db/game'
 import type { Card, Id } from '../db/types'
-import { useMinuteTick } from '../app/useMinuteTick'
+import { useMinuteTick, useStepDeadline } from '../app/useMinuteTick'
 import { now } from '../srs/clock'
 import { cardStatus, nextShow, recallChance } from '../srs/status'
 import { Button } from '../ui/Button'
@@ -143,9 +143,10 @@ function pick(card: Card): CardText {
 
 /** Человеческая информация о слове (SPEC 7.3). */
 function CardInfo({ card }: { card: Card }) {
-  useMinuteTick()
+  const { refresh } = useMinuteTick()
   const at = now()
   const status = cardStatus(card)
+  useStepDeadline(status === 'learning' && card.due > at ? +card.due : undefined, refresh)
   const chance = recallChance(card, at)
   return (
     <div className="flex flex-col gap-1 rounded-card border-2 border-border bg-surface px-4 py-3">

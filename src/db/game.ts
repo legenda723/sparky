@@ -8,9 +8,10 @@ import { levelInfo } from '../game/progress'
 import { activeQuests, pickQuests, QUESTS_PER_DAY, updateQuests, type Quest } from '../game/quests'
 import { countStreakDay, reconcileStreak, streakFromHistory, type Counted, type StreakState } from '../game/streak'
 import { dayKey } from '../srs/day'
+import { CHOICE_OPTIONS } from '../srs/exercise'
 import { extraReviewsEstimate } from '../srs/forecast'
 import { todayCounts } from '../srs/lesson'
-import { cardStatus, MASTERED_DAYS } from '../srs/status'
+import { cardStatus, isDue, MASTERED_DAYS } from '../srs/status'
 import { changeDay, dayTables, getDay, questStats } from './day'
 import type { SparkyDb } from './db'
 import { loadLessonInput, type LessonInput } from './review'
@@ -137,7 +138,15 @@ export async function ensureQuests(db: SparkyDb, at: Date): Promise<Quest[]> {
   if (active.length >= QUESTS_PER_DAY) return active
   const input = await loadLessonInput(db, at)
   const today = todayCounts(input.cards, input.deckOrder, at, input.limits)
-  const picked = pickQuests(key, { newAvailable: today.newAvailable, due: today.dueNow, lessonSize: input.limits.size })
+  // Если не собрать варианты, новые слова показываются на перевороте.
+  // В обычных повторениях есть ввод ответа даже без вариантов.
+  const distinct = (side: 'front' | 'back') =>
+    new Set(input.cards.map((c) => c[side].trim().toLowerCase().replace(/\s+/g, ' '))).size
+  const canCheck = (distinct('front') >= CHOICE_OPTIONS && distinct('back') >= CHOICE_OPTIONS)
+    || (today.dueNow > 0 && input.cards.some((c) => c.state === State.Review && isDue(c, at)))
+  const picked = pickQuests(key, {
+    newAvailable: today.newAvailable, due: today.dueNow, lessonSize: input.limits.size, canCheck,
+  })
   return db.transaction('rw', db.quests, db.days, async () => {
     // Повторно читаем внутри записи: за это время мог прийти ответ или ещё одна вставка.
     const again = await db.quests.get(key)
@@ -209,7 +218,9 @@ export async function moreNewWords(db: SparkyDb, at: Date): Promise<LessonTarget
     if (!cur) return null
     const today = todayCounts(input.cards, input.deckOrder, at, input.limits)
     if (today.dueNow > 0) return { kind: 'review' } as const
-    if (today.newAvailable === 0) await addExtraNew(db, at)
+    if (input.limits.newToday >= input.limits.newPerDay && !today.resumedIds?.some((id) => cur.cardIds.includes(id))) {
+      await addExtraNew(db, at)
+    }
     return { kind: 'node', index: cur.index } as const
   })
 }
