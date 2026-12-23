@@ -5,6 +5,7 @@ import { PAIRS_COUNT, pickExercise, pickOptions, shuffle, type ExerciseCard, typ
 import { nextDayStart } from './day'
 import { byAdded } from './order'
 import { scheduler } from './scheduler'
+import { isDue } from './status'
 
 /** Если следующий показ наступит в течение 20 минут — слово возвращается в конец этого же урока. */
 export const RETURN_WINDOW_MS = 20 * 60_000
@@ -75,6 +76,8 @@ export interface TodayCounts {
   due: number
   /** Сколько из них уже к сроку: повторения на сегодня и слова в обучении, чьё время пришло. Пока > 0 — новые закрыты. */
   dueNow: number
+  /** Ближайший короткий шаг, который ещё рано начинать отдельно. */
+  nextStep?: Date
   /** Сколько новых ещё можно сегодня. */
   newAvailable: number
 }
@@ -86,11 +89,12 @@ export function todayCounts(
   at: Date,
   limits: LessonLimits,
 ): TodayCounts {
-  const { reviews, learning, fresh } = sortCards(cards, deckOrder, at, limits.retention)
-  const dueReviews = Math.min(reviews.length, reviewRoom(limits))
+  const { ready, soon, fresh } = sortCards(cards, deckOrder, at, limits)
+  const nextStep = soon[0]?.due
   return {
-    due: dueReviews + learning.length,
-    dueNow: dueReviews + learning.filter((c) => c.due.getTime() <= at.getTime()).length,
+    ...(nextStep && { nextStep }),
+    due: ready.length + soon.length,
+    dueNow: ready.length,
     newAvailable: Math.min(fresh.length, newRoom(limits)),
   }
 }
@@ -112,14 +116,14 @@ export type LessonMode = { kind: 'review' } | { kind: 'node'; cardIds: string[] 
 /** Заданий в тренировке. */
 export const TRAINING_SIZE = 10
 
-function sortCards(cards: LessonCardInput[], deckOrder: Map<string, number>, at: Date, retention: number) {
-  const tomorrow = nextDayStart(at).getTime()
+function sortCards(cards: LessonCardInput[], deckOrder: Map<string, number>, at: Date, limits: LessonLimits) {
+  const tomorrow = nextDayStart(at)
   const learnAhead = at.getTime() + RETURN_WINDOW_MS
   const live = cards.filter((c) => !c.suspended && c.deletedAt === undefined && deckOrder.has(c.deckId))
-  const s = scheduler(retention)
+  const s = scheduler(limits.retention)
   // Повторения на сегодня: срок наступает до завтрашних 04:00. Самые «забытые» — первыми.
   const reviews = live
-    .filter((c) => c.state === State.Review && c.due.getTime() < tomorrow)
+    .filter((c) => c.state === State.Review && isDue(c, at, tomorrow))
     .map((c) => ({ c, r: s.get_retrievability(c, at, false) }))
     .sort((a, b) => a.r - b.r)
     .map((x) => x.c)
@@ -130,7 +134,13 @@ function sortCards(cards: LessonCardInput[], deckOrder: Map<string, number>, at:
   // Новые — по порядку добавления из всех колод, как узлы пути (решение владельца 2026-10-27):
   // урок узла — ровно слова этого узла, «Ещё 5 новых» — следующие по тому же порядку.
   const fresh = live.filter((c) => c.state === State.New).sort(byAdded)
-  return { reviews, learning, fresh }
+  const ready = [...reviews.slice(0, reviewRoom(limits)), ...learning.filter((c) => c.due <= at)]
+  return { ready, soon: learning.filter((c) => c.due > at), fresh }
+}
+
+/** Для счётчика колод при дневном лимите берём те же слова в том же порядке, что и в уроке. */
+export function reviewIds(cards: LessonCardInput[], decks: Map<string, number>, at: Date, limits: LessonLimits) {
+  return new Set(sortCards(cards, decks, at, limits).ready.map((c) => c.id))
 }
 
 /**
@@ -149,15 +159,16 @@ export function buildLesson(
   mode?: LessonMode,
 ): LessonPlan {
   if (mode?.kind === 'training') return buildTraining(cards, deckOrder, mode.rng)
-  const { reviews, learning, fresh } = sortCards(cards, deckOrder, at, limits.retention)
-  const due = [...reviews.slice(0, reviewRoom(limits)), ...learning]
+  const { ready, soon, fresh } = sortCards(cards, deckOrder, at, limits)
+  const due = [...ready, ...soon]
   let old: LessonCardInput[]
   let newCards: LessonCardInput[]
   if (mode?.kind === 'review') {
-    old = due.slice(0, limits.size)
+    // Короткий шаг до срока может вернуться внутри урока, но не начинает отдельное повторение.
+    old = ready.slice(0, limits.size)
     newCards = []
   } else if (mode?.kind === 'node') {
-    const blocked = todayCounts(cards, deckOrder, at, limits).dueNow > 0
+    const blocked = ready.length > 0
     const ids = new Set(mode.cardIds)
     const room = blocked ? 0 : Math.min(newPerLesson(limits.size), newRoom(limits))
     newCards = fresh.filter((c) => ids.has(c.id)).slice(0, room)

@@ -30,13 +30,6 @@ interface NodeInfoProps {
 export function NodeInfo({ node, total, data, onStart, onReview, onMore }: NodeInfoProps) {
   const title = `Урок ${node.index + 1} из ${total}`
   const { today } = data
-  const review = (
-    <div className="mt-4">
-      <Button variant="info" block icon={<RotateCcw size={22} strokeWidth={2.75} />} onClick={onReview}>
-        Повторить
-      </Button>
-    </div>
-  )
 
   if (node.state === 'locked') {
     return (
@@ -66,7 +59,7 @@ export function NodeInfo({ node, total, data, onStart, onReview, onMore }: NodeI
   }
 
   // Текущий: сначала повторения к сроку (решение владельца) — этот же урок становится уроком повторения.
-  if (today.dueNow > 0) return <ReviewInfo due={today.due} onStart={onReview} />
+  if (today.dueNow > 0) return <ReviewInfo due={today.dueNow} onStart={onReview} />
 
   const left = node.cardIds.length - node.introduced
   const n = Math.min(left, today.newAvailable, data.newPerLesson)
@@ -76,8 +69,8 @@ export function NodeInfo({ node, total, data, onStart, onReview, onMore }: NodeI
       <>
         <Title>{title}</Title>
         <Text>Новые слова на сегодня — всё</Text>
-        {today.due > 0 ? (
-          review
+        {today.nextStep ? (
+          <Text>{`Ближайшее повторение в ${today.nextStep.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`}</Text>
         ) : (
           <div className="mt-4">
             <Button variant="secondary" block onClick={onMore}>
@@ -137,7 +130,7 @@ export function TrainingInfo({ due, onReview }: { due: number; onReview: () => v
 export function ReviewInfo({ due, onStart }: { due: number; onStart: () => void }) {
   return (
     <>
-      <Title>{`Повторение · ${words(due)}`}</Title>
+      <Title>{`Сегодня повторить ${words(due)}`}</Title>
       <div className="mt-4">
         <Button block onClick={onStart}>
           Начать

@@ -3,7 +3,9 @@ import { useState, type KeyboardEvent } from 'react'
 import { addCard, updateCard, type CardText, type MediaInput } from '../db/cards'
 import { db } from '../db/db'
 import type { Card, Id } from '../db/types'
-import { cardStatus, inHuman, recallChance } from '../srs/status'
+import { useMinuteTick } from '../app/useMinuteTick'
+import { now } from '../srs/clock'
+import { cardStatus, nextShow, recallChance } from '../srs/status'
 import { Button } from '../ui/Button'
 import { FormSheet } from '../ui/FormSheet'
 import { useEditorSave } from './useEditorSave'
@@ -136,9 +138,10 @@ function pick(card: Card): CardText {
 
 /** Человеческая информация о слове (SPEC 7.3). */
 function CardInfo({ card }: { card: Card }) {
-  const now = new Date()
+  useMinuteTick()
+  const at = now()
   const status = cardStatus(card)
-  const chance = recallChance(card, now)
+  const chance = recallChance(card, at)
   return (
     <div className="flex flex-col gap-1 rounded-card border-2 border-border bg-surface px-4 py-3">
       <span className="flex items-center gap-2 text-small font-extrabold text-text">
@@ -149,7 +152,7 @@ function CardInfo({ card }: { card: Card }) {
         <span className="text-small font-semibold text-muted">Ещё не учил — появится в уроке.</span>
       ) : (
         <>
-          <span className="text-small font-semibold text-muted">Следующий показ: {inHuman(card.due, now)}</span>
+          <span className="text-small font-semibold text-muted">Следующий показ: {nextShow(card, at)}</span>
           {chance !== null && (
             <span className="text-small font-semibold text-muted">Вспомнишь с вероятностью ~{Math.round(chance * 100)}%</span>
           )}

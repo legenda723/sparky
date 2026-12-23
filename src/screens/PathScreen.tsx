@@ -2,6 +2,7 @@
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { navigate, openLesson, type LessonTarget } from '../app/routes'
+import { useMinuteTick } from '../app/useMinuteTick'
 import { db } from '../db/db'
 import { useCachedLiveQuery } from '../db/liveCache'
 import { ensureQuests, moreNewWords, settleDay } from '../db/game'
@@ -52,22 +53,6 @@ function useSettleDay(tick: number) {
     // Если день тот же, это одно короткое чтение.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [today, tick])
-}
-
-/** Раз в минуту и при возврате в приложение — свежий счёт: слова в обучении подходят по времени. */
-function useMinuteTick(): number {
-  const [tick, setTick] = useState(0)
-  useEffect(() => {
-    const bump = () => setTick((t) => t + 1)
-    const timer = window.setInterval(bump, 60_000)
-    const onVisible = () => document.visibilityState === 'visible' && bump()
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [])
-  return tick
 }
 
 function startLesson(target: LessonTarget) {
@@ -170,7 +155,7 @@ export function PathScreen() {
   const nodeCount = data ? data.path.items.filter((x) => x.kind === 'node').length : 0
   const barOpen = selected?.id === STREAK_ID || selected?.id === TRAINING_ID ? selected.id : null
   const close = () => setSelected(null)
-  const hasDue = !!data && data.today.due > 0
+  const hasDue = !!data && data.today.dueNow > 0
 
   /** Плашка «ТРЕНИРОВКА»: сначала повторения (всплывашка «Сначала повтори» и «ПОВТОРИТЬ»), иначе — тренировка. */
   const training = () => {
@@ -222,7 +207,7 @@ export function PathScreen() {
                     onSelect={select}
                     deep={deep}
                     futureTail={futureTail}
-                    review={reviewAt ? { key: reviewAt, count: data.today.due } : undefined}
+                    review={reviewAt ? { key: reviewAt, count: data.today.dueNow } : undefined}
                   />
                 </div>
                 {/* На высоком экране дополняем туман до нижнего края видимой области. */}
@@ -238,7 +223,7 @@ export function PathScreen() {
         {barOpen === STREAK_ID && data && <StreakInfo header={data.header} />}
         {barOpen === TRAINING_ID && data && (
           <TrainingInfo
-            due={data.today.due}
+            due={data.today.dueNow}
             onReview={() => {
               close()
               startLesson({ kind: 'review' })
@@ -270,7 +255,7 @@ export function PathScreen() {
           />
         ) : found && data && found.kind === 'ghost' && found.key === reviewAt ? (
           <ReviewInfo
-            due={data.today.due}
+            due={data.today.dueNow}
             onStart={() => {
               close()
               startLesson({ kind: 'review' })

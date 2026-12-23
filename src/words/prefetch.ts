@@ -4,6 +4,7 @@ import { db } from '../db/db'
 import { loadProfileGame, PROFILE_GAME_KEY } from '../db/game'
 import { setCached } from '../db/liveCache'
 import { loadPath, PATH_KEY } from '../db/path'
+import { loadStudyData } from '../db/review'
 import { now } from '../srs/clock'
 import type { Card } from '../db/types'
 import { statsByDeck } from './deckStats'
@@ -23,9 +24,10 @@ export async function prefetchWords(): Promise<void> {
   void loadProfileGame(db, now())
     .then((g) => setCached(PROFILE_GAME_KEY, g))
     .catch(() => {})
-  const [decks, cards] = await Promise.all([db.decks.orderBy('order').toArray(), db.cards.toArray()])
+  const at = now()
+  const { allDecks: decks, allCards: cards, input } = await loadStudyData(db, at)
   setCached(KEYS.decks, decks.filter((d) => d.deletedAt === undefined))
-  setCached(KEYS.stats, statsByDeck(cards, new Date()))
+  setCached(KEYS.stats, statsByDeck(cards, at, input))
   const byDeck = new Map<string, Card[]>()
   for (const c of cards) {
     if (c.deletedAt !== undefined) continue

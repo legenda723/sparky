@@ -2,6 +2,7 @@ import { ArrowUpDown, Plus } from 'lucide-react'
 import { Reorder } from 'motion/react'
 import { useState } from 'react'
 import { useUpdateBlock } from '../app/updates'
+import { useMinuteTick } from '../app/useMinuteTick'
 import { navigateSub } from '../app/routes'
 import { db } from '../db/db'
 import { listDecks, reorderDecks, restoreDeck } from '../db/decks'
@@ -20,7 +21,8 @@ import { KEYS } from './prefetch'
 /** Список колод (SPEC 7.3). */
 export function DeckList() {
   const decks = useCachedLiveQuery(KEYS.decks, () => listDecks(db), [])
-  const stats = useCachedLiveQuery(KEYS.stats, () => loadDeckStats(db), [])
+  const tick = useMinuteTick()
+  const stats = useCachedLiveQuery(KEYS.stats, () => loadDeckStats(db), [tick])
   const [creating, setCreating] = useState(false)
   const [order, setOrder] = useState<string[] | null>(null)
   const toast = useToast()

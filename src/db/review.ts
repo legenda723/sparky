@@ -124,10 +124,17 @@ export interface LessonInput {
 
 /** Всё для сборки урока: живые слова живых колод, порядок колод, лимиты на сегодня. */
 export async function loadLessonInput(db: SparkyDb, at: Date): Promise<LessonInput> {
+  return (await loadStudyData(db, at)).input
+}
+
+/** Один снимок для урока и счётчиков. В списке колод видны также слова вне плана. */
+export async function loadStudyData(db: SparkyDb, at: Date) {
   return db.transaction('r', db.decks, db.cards, db.days, db.settings, async () => {
-    const decks = (await db.decks.orderBy('order').toArray()).filter((d) => d.deletedAt === undefined && !d.archived)
+    const allDecks = await db.decks.orderBy('order').toArray()
+    const allCards = await db.cards.toArray()
+    const decks = allDecks.filter((d) => d.deletedAt === undefined && !d.archived)
     const deckOrder = new Map(decks.map((d, i) => [d.id, i]))
-    const cards = (await db.cards.toArray()).filter((c) => c.deletedAt === undefined && deckOrder.has(c.deckId))
+    const cards = allCards.filter((c) => c.deletedAt === undefined && deckOrder.has(c.deckId))
     const settings = { ...DEFAULT_SETTINGS, ...(await db.settings.get('me')) }
     const since = dayStart(at).getTime()
     const newToday = cards.filter((c) => c.introducedAt !== undefined && c.introducedAt >= since).length
@@ -142,6 +149,6 @@ export async function loadLessonInput(db: SparkyDb, at: Date): Promise<LessonInp
       reviewsToday: day?.reviews ?? 0,
       retention: settings.retention,
     }
-    return { cards, deckOrder, limits, settings }
+    return { allCards, allDecks, input: { cards, deckOrder, limits, settings } }
   })
 }

@@ -1,5 +1,6 @@
 // Состояние слова для списка и фильтров (SPEC 7.3) и человеческие подписи к карточке.
 import { fsrs, State, type Card as FsrsCard } from 'ts-fsrs'
+import { nextDayStart } from './day'
 
 export type CardStatus = 'new' | 'learning' | 'known' | 'mastered'
 
@@ -13,8 +14,18 @@ export function cardStatus(card: FsrsCard): CardStatus {
 }
 
 /** Пора повторять: уже знакомое слово, срок подошёл. */
-export function isDue(card: FsrsCard & { suspended: boolean }, now: Date): boolean {
-  return !card.suspended && card.state !== State.New && card.due.getTime() <= now.getTime()
+export function isDue(card: FsrsCard & { suspended: boolean }, now: Date, tomorrow = nextDayStart(now)): boolean {
+  if (card.suspended || card.state === State.New) return false
+  return card.state === State.Review ? card.due < tomorrow : card.due <= now
+}
+
+export function nextShow(card: FsrsCard, now: Date): string {
+  if (card.state === State.Review) {
+    return card.due < nextDayStart(now) ? 'Сегодня' : inHuman(card.due, now)
+  }
+  if (card.due <= now) return 'Сейчас'
+  const clock = card.due.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+  return card.due.toDateString() === now.toDateString() ? clock : `${card.due.toLocaleDateString('ru-RU')} в ${clock}`
 }
 
 const scheduler = fsrs()

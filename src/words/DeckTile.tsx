@@ -31,7 +31,7 @@ function DeckInfo({ deck, stats = EMPTY }: { deck: Deck; stats?: DeckStats }) {
       <span className="truncate text-body font-extrabold text-text">{deck.title}</span>
       <span className="truncate text-caption font-bold text-muted">
         {words}
-        {stats.due > 0 && ` · ${stats.due} к повторению`}
+        {stats.due > 0 && ` · Сегодня повторить ${stats.due}`}
       </span>
       <span
         role="progressbar"
