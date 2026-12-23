@@ -7,6 +7,7 @@ import {
   accuracy,
   afterGrade,
   afterIntro,
+  afterPractice,
   buildLesson,
   currentTask,
   isFinished,
@@ -266,12 +267,38 @@ describe('урок узла и урок повторений (SPEC 7.1)', () => 
 
   it('новые занимают урок первыми; повторения — на оставшееся место', () => {
     const soon = card('l', 'd2', 0, { state: State.Learning, due: new Date(NOW.getTime() + 10 * 60_000), reps: 1 })
-    expect(buildLesson([soon, ...nodeWords], DECKS, NOW, LIMITS, NODE).reviewCount).toBe(0)
+    const small = buildLesson([soon, ...nodeWords], DECKS, NOW, { ...LIMITS, size: 10 }, NODE)
+    expect([small.newCount, small.reviewCount]).toEqual([5, 0])
+    expect(small.tasks.map((t) => t.kind)).toEqual([...nodeWords.flatMap(() => ['intro', 'graded']), 'pairs'])
+    expect(buildLesson([soon, ...nodeWords], DECKS, NOW, LIMITS, NODE).reviewCount).toBe(1)
     const big = buildLesson([soon, ...nodeWords], DECKS, NOW, { ...LIMITS, size: 20 }, NODE)
     expect([big.newCount, big.reviewCount]).toEqual([5, 1])
     // Порядок: сначала все новые слова узла, повторение — после них
     expect(big.tasks.filter((t) => t.kind !== 'pairs').map((t) => t.cardId).at(-1)).toBe('l')
     expect(big.tasks[0]).toEqual({ kind: 'intro', cardId: 'a1' })
+  })
+
+  it.each([10, 15, 20])('при постоянном «Снова» к %i заданиям добавляется всего 5 возвратов, сроки FSRS сохраняются', (size) => {
+    const cards = Array.from({ length: size }, (_, i) => review(`r${i}`, '2026-10-18T10:00'))
+    const limits = { ...LIMITS, size }
+    const mode = { kind: 'review' } as const
+    let s = startLesson(buildLesson(cards, DECKS, NOW, limits, mode))
+    while (!isFinished(s)) {
+      const task = currentTask(s)!
+      if (task.kind === 'pairs') {
+        s = afterPractice(s, 0)
+        continue
+      }
+      const i = cards.findIndex((c) => c.id === task.cardId)
+      cards[i] = outcomes(cards[i], NOW, limits.retention)[Rating.Again].card
+      s = afterGrade(s, task.cardId, Rating.Again, cards[i].due, NOW)
+    }
+    expect(s.wrong).toBe(size + 5)
+    expect(s.queue).toHaveLength(size + 5 + 1)
+    expect(cards.map((c) => c.reps)).toEqual(cards.map((_, i) => i < 5 ? 5 : 4))
+    expect(buildLesson(cards, DECKS, NOW, limits, mode).reviewCount).toBe(0)
+    const lastDue = new Date(Math.max(...cards.map((c) => +c.due)))
+    expect(buildLesson(cards, DECKS, lastDue, limits, mode).reviewCount).toBe(size)
   })
 
   it('дневной лимит новых — узел даёт сколько можно', () => {

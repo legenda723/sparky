@@ -11,11 +11,13 @@ import { isDue } from './status'
 export const RETURN_WINDOW_MS = 20 * 60_000
 /** Одно слово возвращается в урок не больше 3 раз, дальше — в следующем уроке. */
 export const MAX_RETURNS = 3
+/** Общий запас на короткие шаги после оценок, сверх стартового набора. */
+export const MAX_LESSON_RETURNS = 5
 /** Новых слов за урок — как в будущем узле пути. */
 export const MAX_NEW_PER_LESSON = 5
-/** Новое слово занимает в уроке ~3 задания: знакомство, выбор и возврат. */
-export const NEW_WORD_COST = 3
-/** Сколько новых слов помещается в урок такого размера (5 при 15 заданиях, 3 при 10). */
+/** В стартовом наборе на слово нужны знакомство и первая оценка. */
+const NEW_WORD_COST = 2
+/** Сколько новых слов помещается в оставшиеся места стартового набора. */
 export function newPerLesson(size: number): number {
   return Math.min(MAX_NEW_PER_LESSON, Math.floor(size / NEW_WORD_COST))
 }
@@ -353,7 +355,9 @@ export function afterGrade(
   selfGraded = false,
 ): LessonState {
   const returned = s.returns[cardId] ?? 0
-  const comesBack = nextDue.getTime() - at.getTime() <= RETURN_WINDOW_MS && returned < MAX_RETURNS
+  const totalReturns = Object.values(s.returns).reduce((sum, n) => sum + n, 0)
+  const comesBack = nextDue.getTime() - at.getTime() <= RETURN_WINDOW_MS
+    && returned < MAX_RETURNS && totalReturns < MAX_LESSON_RETURNS
   const ok = isCorrect(grade)
   return {
     ...s,
