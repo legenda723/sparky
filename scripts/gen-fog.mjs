@@ -166,6 +166,10 @@ const rim = Array.from({ length: W }, (_, x) => {
   return 4 * Math.sin(3 * u) + 2.5 * Math.sin(5 * u + 2) + 1.5 * Math.sin(7 * u - 1)
 })
 
+// У края ослабляем прозрачный слой, в глубине приближаем цвет к фону.
+// Низ остаётся непрозрачным и на стыке двух картинок не темнеет.
+const density = 0.89
+
 // Заранее соединяем три слоя дыма и заливку, которые раньше накладывались в SVG.
 // Непрозрачное основание в светлой теме — заливка поверх белого фона пути.
 function denseTile(theme, smokeTile) {
@@ -179,7 +183,7 @@ function denseTile(theme, smokeTile) {
       for (let c = 0; c < 3; c++) {
         let value = lerp(255, wash[c], wash[3])
         for (const j of layers) value = lerp(value, smokeTile[j + c], smokeTile[j + 3] / 255)
-        dense[i + c] = lerp(value, THEMES[theme].bg[c], 0.04)
+        dense[i + c] = lerp(THEMES[theme].bg[c], value, density)
       }
       dense[i + 3] = 255
     }
@@ -187,15 +191,14 @@ function denseTile(theme, smokeTile) {
   return dense
 }
 
-// Густота плавно нарастает с глубиной. Небольшая волна смягчает переход.
+// Ниже мягкой кромки густота зависит только от глубины.
 function edgeTile(veilTile, dense, lastRow) {
   const edge = new Uint8ClampedArray(W * (EH + FOG_OVERLAP) * 4)
   for (let y = 0; y < EH; y++) {
     for (let x = 0; x < W; x++) {
       const i = (y * W + x) * 4
       const j = ((H - EH + y) * W + x) * 4
-      const offset = rim[x] * 0.35
-      const k = smooth(-55, 55, y - lastRow - 28 - offset)
+      const k = smooth(-55, 55, y - lastRow - 28)
       const alpha = lerp(veilTile[i + 3] / 255, 1, k)
       if (alpha === 0) continue
       for (let c = 0; c < 3; c++) edge[i + c] = lerp(veilTile[i + c], dense[j + c], k / alpha)
@@ -222,10 +225,10 @@ for (const theme of Object.keys(THEMES)) {
   const edge = new Uint8ClampedArray(W * EH * 4)
   for (let r = 0; r < EH; r++)
     for (let x = 0; x < W; x++) {
-      const depth = r - rim[x] * (1 - smooth(42, 92, r))
-      const detail = lerp(0.4, 1, smooth(45, 98, depth))
-      const tone = lerp(0.52, tones[r * W + x], detail)
-      const a = smooth(14, 92, depth) * veil * 0.96
+      const depth = r - rim[x] * (1 - smooth(42, 72, r))
+      const detail = lerp(0.4, 0.65, smooth(45, 98, depth))
+      const tone = lerp(0.54, tones[r * W + x], detail)
+      const a = smooth(14, 92, depth) * veil * density
       edge.set([...rgbOf(theme, tone), Math.round(a * 255)], (r * W + x) * 4)
     }
   await save(`fog-edge-${theme}.webp`, W, EH + FOG_OVERLAP, edgeTile(edge, dense, FOG_LAST_ROW.normal), true)
@@ -237,7 +240,7 @@ for (const theme of Object.keys(THEMES)) {
     for (let x = 0; x < W; x++) {
       const s = smoke(x * 1, r * 1.6 + 300, 41)
       const bell = smooth(0, WH * 0.45, r) * (1 - smooth(WH * 0.7, WH, r))
-      const a = smooth(0.02, 0.3, s) * bell * smooth(20, 85, r) * 0.18
+      const a = smooth(0.02, 0.3, s) * bell * smooth(20, 85, r) * 0.10
       wisp.set([...rgbOf(theme, clamp(0.62 + s * 0.6)), Math.round(a * 255)], (r * W + x) * 4)
     }
   await save(`fog-wisp-${theme}.webp`, W, WH, wisp)

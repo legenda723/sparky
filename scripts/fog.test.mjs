@@ -8,7 +8,7 @@ const stride = width * 4
 const tile = (kind, theme) => sharp(`src/path/fog/fog-${kind}-${theme}.webp`).ensureAlpha().raw().toBuffer()
 
 describe.each(['light', 'dark'])('туман пути (%s)', (theme) => {
-  it.each(['edge', 'future'])('%s начинается прозрачно, густеет неровно и точно стыкуется с дымом', async (kind) => {
+  it.each(['edge', 'future'])('%s начинается прозрачно, густеет плавно и точно стыкуется с дымом', async (kind) => {
     const edge = await tile(kind, theme)
     const body = await tile('body', theme)
     expect(edge.length).toBe(stride * (FOG_EDGE + FOG_OVERLAP))
@@ -56,7 +56,24 @@ describe.each(['light', 'dark'])('туман пути (%s)', (theme) => {
     const opacity = Array.from({ length: width }, (_, x) => edge[y * stride + x * 4 + 3] / 255)
     expect(Math.min(...opacity)).toBeGreaterThan(0.84)
     expect(Math.max(...opacity)).toBeLessThan(0.95)
-    expect(Math.max(...opacity) - Math.min(...opacity)).toBeLessThan(0.04)
+    // На всей высоте овала базовая дымка одинаковая слева и справа.
+    // Объём дают цвет клубов и тонкие струйки поверх них.
+    for (let row = y - 33; row <= y + 33; row++) {
+      const start = row * stride + 3
+      for (let x = 1; x < width; x++) {
+        if (edge[start + x * 4] !== edge[start]) throw new Error(`Перепад плотности на высоте ${row}`)
+      }
+    }
+  })
+
+  it('сохраняет лёгкий тон и в глубине', async () => {
+    const body = await tile('body', theme)
+    const bg = theme === 'dark' ? 26 : 255
+    let total = 0
+    for (let i = 1; i < body.length; i += 4) total += Math.abs(body[i] - bg)
+    const contrast = total / (body.length / 4)
+    expect(contrast).toBeGreaterThan(theme === 'dark' ? 103 : 50)
+    expect(contrast).toBeLessThan(theme === 'dark' ? 111 : 55)
   })
 
   it.each(['edge', 'future', 'body'])('%s без широких просветов в движении', async (kind) => {
@@ -88,6 +105,6 @@ describe.each(['light', 'dark'])('туман пути (%s)', (theme) => {
         widest = Math.max(widest, (max - min) / patch)
       }
     }
-    expect(widest).toBeLessThan(theme === 'dark' ? 18 : 14)
+    expect(widest).toBeLessThan(theme === 'dark' ? 12 : 10)
   })
 })
